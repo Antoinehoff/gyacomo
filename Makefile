@@ -243,7 +243,9 @@ $(OBJDIR)/CLA_mod.o $(OBJDIR)/vmec_mod.o
 
  $(OBJDIR)/closure_mod.o : src/closure_mod.f90 \
  	 $(OBJDIR)/model_mod.o $(OBJDIR)/basic_mod.o $(OBJDIR)/grid_mod.o \
-	 $(OBJDIR)/array_mod.o $(OBJDIR)/fields_mod.o $(OBJDIR)/CLA_mod.o
+	 $(OBJDIR)/array_mod.o $(OBJDIR)/fields_mod.o $(OBJDIR)/CLA_mod.o \
+	 $(OBJDIR)/geometry_mod.o $(OBJDIR)/species_mod.o $(OBJDIR)/parallel_mod.o \
+	 $(OBJDIR)/time_integration_mod.o $(OBJDIR)/processing_mod.o
 	$(F90) -c $(F90FLAGS) $(FPPFLAGS) $(EXTMOD) $(EXTINC) src/closure_mod.f90 -o $@
 
  $(OBJDIR)/collision_mod.o : src/collision_mod.f90 \
@@ -376,7 +378,9 @@ $(OBJDIR)/CLA_mod.o $(OBJDIR)/vmec_mod.o
 
  $(OBJDIR)/processing_mod.o : src/processing_mod.f90 \
  	 $(OBJDIR)/array_mod.o $(OBJDIR)/prec_const_mod.o $(OBJDIR)/grid_mod.o \
-   $(OBJDIR)/fields_mod.o $(OBJDIR)/basic_mod.o
+   $(OBJDIR)/fields_mod.o $(OBJDIR)/basic_mod.o $(OBJDIR)/geometry_mod.o \
+   $(OBJDIR)/species_mod.o $(OBJDIR)/calculus_mod.o $(OBJDIR)/time_integration_mod.o \
+   $(OBJDIR)/model_mod.o $(OBJDIR)/parallel_mod.o
 	$(F90) -c $(F90FLAGS) $(FPPFLAGS) $(EXTMOD) $(EXTINC) src/processing_mod.f90 -o $@
 
  $(OBJDIR)/readinputs.o : src/readinputs.f90  \
@@ -462,7 +466,8 @@ CHK_AUTO   = $(if $(F90_IS_GNU),-O1 -g -fcheck=all -fbacktrace -ffree-line-lengt
 UNIT_PROGS = test_prec_const test_utility test_lag_interp test_calculus \
              test_numerics test_coeff test_grid test_time_integration \
              test_ExB_shear_flow test_linear_growth test_bpar test_staggered_z \
-             test_adaptive_dt test_vmec test_adiab_e test_nonlinear_closure
+             test_adaptive_dt test_vmec test_adiab_e test_nonlinear_closure \
+             test_landau_fluid_closure test_gather test_restart_load
 UNIT_EXECS = $(addprefix $(UNITBINDIR)/,$(UNIT_PROGS))
 UNIT_OBJS  = $(addprefix $(UNITOBJDIR)/,$(addsuffix .o,$(UNIT_PROGS)))
 
@@ -489,6 +494,18 @@ ADT_MODES = hyperdiff cfl
 # closure is a command line argument.
 NLC_MODES = full_sum anti_laguerre_aliasing anti_laguerre_aliasing_sym truncation truncation_nmax1
 
+# The gather suite is a multi-rank program: it is run through MPIRUN on
+# p x ky x z ranks for each decomposition below (product = number of ranks).
+# Override MPIRUN if your launcher differs, e.g. make check MPIRUN="srun -n".
+MPIRUN = mpirun -np
+GATHER_DIMS = 1,8,1 1,1,8 1,4,2 2,2,2 2,4,1 4,1,2
+
+# The restart suite is multi-rank too: mode 01 (one rank) writes a (4,2)
+# checkpoint in the test object directory, modes 02-04 read it back on every
+# decomposition below as a (4,2), (6,3) and (2,1) run.
+RESTART_DIMS  = 1,1,1 1,8,1 1,1,8 2,2,2 4,1,2 1,4,2 2,4,1
+RESTART_MODES = 02 03 04
+
 check:
 	@$(MAKE) --no-print-directory run-unit-tests \
 	    OBJDIR=$(PREFIX)/obj/unit MODDIR=$(PREFIX)/mod/unit
@@ -502,7 +519,7 @@ run-unit-tests: dirs unitdirs src/srcinfo.h $(UNIT_EXECS)
 	@echo "== running unit tests =="
 	@echo ""
 	@fail=0; \
-	for t in $(filter-out $(UNITBINDIR)/test_time_integration $(UNITBINDIR)/test_ExB_shear_flow $(UNITBINDIR)/test_bpar $(UNITBINDIR)/test_adaptive_dt $(UNITBINDIR)/test_nonlinear_closure,$(UNIT_EXECS)); do \
+	for t in $(filter-out $(UNITBINDIR)/test_time_integration $(UNITBINDIR)/test_ExB_shear_flow $(UNITBINDIR)/test_bpar $(UNITBINDIR)/test_adaptive_dt $(UNITBINDIR)/test_nonlinear_closure $(UNITBINDIR)/test_gather $(UNITBINDIR)/test_restart_load,$(UNIT_EXECS)); do \
 	  $(TESTRUNNER) $$t || fail=`expr $$fail + 1`; \
 	done; \
 	for s in $(TI_SCHEMES); do \
@@ -520,6 +537,16 @@ run-unit-tests: dirs unitdirs src/srcinfo.h $(UNIT_EXECS)
 	for m in $(NLC_MODES); do \
 	  $(TESTRUNNER) $(UNITBINDIR)/test_nonlinear_closure $$m || fail=`expr $$fail + 1`; \
 	done; \
+	for d in $(GATHER_DIMS); do \
+	  set -- $$(echo $$d | tr , ' '); n=$$(( $$1 * $$2 * $$3 )); \
+	  $(MPIRUN) $$n $(UNITBINDIR)/test_gather $$1 $$2 $$3 || fail=`expr $$fail + 1`; \
+	done; \
+	( cd $(UNITOBJDIR) && $(MPIRUN) 1 $(abspath $(UNITBINDIR))/test_restart_load 1 1 1 01 ) || fail=`expr $$fail + 1`; \
+	for m in $(RESTART_MODES); do for d in $(RESTART_DIMS); do \
+	  set -- $$(echo $$d | tr , ' '); n=$$(( $$1 * $$2 * $$3 )); \
+	  ( cd $(UNITOBJDIR) && $(MPIRUN) $$n $(abspath $(UNITBINDIR))/test_restart_load $$1 $$2 $$3 $$m ) || fail=`expr $$fail + 1`; \
+	done; done; \
+	rm -f $(UNITOBJDIR)/outputs_00.h5 $(UNITOBJDIR)/params_0[1-4].in; \
 	if [ $$fail -eq 0 ]; then \
 	  echo "== all unit tests passed =="; \
 	else \

@@ -70,7 +70,7 @@ Gyacomo solves the gyrokinetic Boltzmann equation projected onto a Hermite-Lague
 
 - Simulate in **Z-pinch**, **s-alpha**, **circular**, and **Miller** geometries, and in **stellarator flux tubes from VMEC equilibria** (`geom = 'vmec'`; convert the `wout_*.nc` file with `scripts/python_utilities/wout2h5.py`, see `testcases/linear_ITG_W7X`)
 
-- Use various closures for linear and nonlinear terms
+- Use various closures for linear and nonlinear terms, including a Landau-fluid closure of the Hermite-Laguerre hierarchy (see below)
 
 - Incorporate linear GK Landau, Sugama, and Lorentz collision operators  
   *(requires precomputed matrices from Cosolver — ask for them!)*
@@ -127,6 +127,52 @@ limiting eigenvalue go to `/data/input/adaptive_dt`. Other knobs (`dt_min`,
 `dt_max`, `dt_growth`, `dt_hyst`, `dt_lin_safety`, `krylov_dim`, ...) are
 listed in `src/adaptive_dt_mod.f90`; `testcases/adaptive_dt_validation`
 checks the feature end to end.
+
+### Landau-fluid closure
+
+By default the hierarchy is closed by truncation (`N_pj = 0` beyond `pmax`,
+`jmax`), which conserves the free energy but reflects the velocity-space phase
+mixing at the last moment (recurrence, no Landau or toroidal damping at low
+resolution). `hierarchy_closure = 'landau_fluid'` instead sets the first
+non-evolved moment of each of the three phase-mixing ladders of the linear
+hierarchy to a fitted combination of the last retained ones,
+
+```
+N_{P+1,j} = sum_m c_m N_{P-m,j}      parallel streaming (Hermite):  c_m = i sgn(k_par) a_m or b_m
+N_{P+2,j} = sum_m c_m N_{P-2m,j}     curvature drift, v_par^2 part (Hermite):  c_m(w_d<0) = conj c_m(w_d>0)
+N_{p,J+1} = sum_m c_m N_{p,J-m}      grad-B drift, mu part (Laguerre):          idem
+```
+
+a generalisation of the Hammett-Perkins / Smith closures to the three ladders.
+The coefficients are computed at start-up by least squares on the real
+frequency axis against the exact kinetic response of each ladder (plasma
+dispersion and exponential integral functions), `sgn(k_par)` is a Hilbert
+transform along the ballooning chains (so the parallel part needs
+`num_procs_z = 1`), `sgn(w_d)` is local. Only the top rows of the hierarchy
+are changed, so particle number, parallel momentum and both energies are
+conserved exactly for `pmax >= 4`, `jmax >= 2`. Group:
+
+```fortran
+&CLOSURE
+  hierarchy_closure = 'landau_fluid'
+  lf_qpar   = 3        ! terms of the parallel closure   (capped at pmax)
+  lf_qdrift = 2        ! terms of the curvature closure  (capped at pmax/2+1)
+  lf_qperp  = 2        ! terms of the grad-B closure     (capped at jmax+1)
+  lf_par    = .true.   ! switches of the three closures
+  lf_drift  = .true.
+  lf_perp   = .false.  ! the grad-B closure over-damps the tokamak ITG at J <= 4; useful in 2D Z-pinch runs
+  lf_mirror = .false.  ! use the parallel ghost in the mirror terms too (default: truncation there)
+  lf_zonal  = .false.  ! apply the grad-B closure to the ky = 0 row (default: truncation there, see closure_mod)
+/
+```
+
+The benchmarks in `testcases/landau_fluid_closure` (slab Landau damping,
+linear CBC and Z-pinch scans, Rosenbluth-Hinton, nonlinear CBC, electromagnetic
+modes with kinetic electrons) and the derivation notes in
+`doc/landau_fluid_closure.md` document what it does and does not improve; one
+term closures (`lf_q* = 1`) are the robust choice below `(P,J) = (4,2)`, and
+kinetic electrons at finite beta need `(P,J) >= (8,4)` with either closure
+(the closure removes the spurious collisionless electron mode of the truncation).
 
 ### Unit tests
 
