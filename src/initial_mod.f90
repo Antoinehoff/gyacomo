@@ -21,8 +21,13 @@ MODULE initial
   INTEGER,  PUBLIC, PROTECTED :: Nmodes = -1
   INTEGER,  PUBLIC, PROTECTED :: I_, J_
   REAL(xp), PUBLIC, PROTECTED :: amp_ = 1._xp ! mode amplitude (real: decks write amp_ = 1.0)
-  INTEGER,  PUBLIC, PROTECTED, ALLOCATABLE :: ikx_init(:),iky_init(:)
+  ! optional parallel structure of a mode: factor exp(i kz_ z) (kz_ = 0: flat in z),
+  ! and only_00_ restricts the seed to the gyrocenter density N_00
+  INTEGER,  PUBLIC, PROTECTED :: kz_ = 0
+  LOGICAL,  PUBLIC, PROTECTED :: only_00_ = .FALSE.
+  INTEGER,  PUBLIC, PROTECTED, ALLOCATABLE :: ikx_init(:),iky_init(:), ikz_init(:)
   REAL(xp), PUBLIC, PROTECTED, ALLOCATABLE :: mode_amp(:)
+  LOGICAL,  PUBLIC, PROTECTED, ALLOCATABLE :: mode_only00(:)
 
   PUBLIC :: initial_outputinputs, initial_readinputs, initialize
 
@@ -39,26 +44,32 @@ CONTAINS
     NAMELIST /INITIAL/ INIT_OPT,ACT_ON_MODES,&
                        init_amp,init_background,init_noiselvl,iseed,&
                        Nmodes
-    NAMELIST /MODE/ I_, J_, amp_
+    NAMELIST /MODE/ I_, J_, amp_, kz_, only_00_
     
     READ(lu_in,initial)
     
     IF(Nmodes .GT. 0) THEN
       ALLOCATE(ikx_init(Nmodes))
       ALLOCATE(iky_init(Nmodes))
+      ALLOCATE(ikz_init(Nmodes))
       ALLOCATE(mode_amp(Nmodes))
+      ALLOCATE(mode_only00(Nmodes))
       ! expected namelist in the input file
       DO im = 1,Nmodes
         ! default parameters
         I_   = 1 ! kx mode number
         J_   = 1 ! ky mode number
+        kz_  = 0 ! kz mode number (flat in z)
         amp_ = 1._xp
+        only_00_ = .FALSE.
         ! read input
         READ(lu_in,mode)
         ! place values found in the arrays
         ikx_init(im) = I_
         iky_init(im) = J_
+        ikz_init(im) = kz_
         mode_amp(im) = amp_
+        mode_only00(im) = only_00_
         ! We treat and make check only in the initialize routine (when grid attributes are set)
       ENDDO
     ENDIF
@@ -71,7 +82,7 @@ CONTAINS
     USE basic,            ONLY: speak
     USE time_integration, ONLY: set_updatetlevel
     USE collision,        ONLY: init_collision
-    USE closure,          ONLY: apply_closure_model
+    USE closure,          ONLY: apply_closure_model, apply_landau_fluid_closure, hierarchy_closure
     USE ghosts,           ONLY: update_ghosts_moments, update_ghosts_EM
     USE restarts,         ONLY: load_moments, job2load
     USE processing,       ONLY: compute_fluid_moments, compute_radial_heatflux, compute_radial_transport
@@ -147,6 +158,11 @@ CONTAINS
     CALL speak('Ghosts communication',2)
     CALL update_ghosts_moments
     CALL update_ghosts_EM
+    ! Landau-fluid closure ghosts (need the fields, hence last)
+    IF (hierarchy_closure .EQ. 'landau_fluid') THEN
+      CALL apply_landau_fluid_closure
+      CALL update_ghosts_moments
+    ENDIF
     !! End of phi and moments initialization
     ! Init collision operator
     CALL init_collision
@@ -295,10 +311,13 @@ CONTAINS
     USE prec_const, ONLY: xp
     USE model,      ONLY: LINEARITY
     USE grid,       ONLY: total_nkx, local_nkx_offset, local_nky, local_nky_offset,&
-                          kxarray_full, kyarray_full, kx_max, kx_min, ky_max, deltakx, deltaky
+                          kxarray_full, kyarray_full, kx_max, kx_min, ky_max, deltakx, deltaky,&
+                          local_nz, ngz, zarray, ieven, ip0, ij0
+    USE prec_const, ONLY: imagu
     IMPLICIT NONE
-    INTEGER :: ikx,iky, im, I_, J_
+    INTEGER :: ikx,iky, im, I_, J_, iz, K_
     REAL(xp):: maxkx, minkx, maxky, kx_, ky_, A_
+    COMPLEX(xp) :: zfac
     ! Init with 0 only
     moments   = 0._xp
     ! Set upper and lower limits for modes
@@ -314,6 +333,7 @@ CONTAINS
     DO im = 1,Nmodes
       I_ = ikx_init(im)
       J_ = iky_init(im)
+      K_ = ikz_init(im)
       A_ = mode_amp(im)
       ! Ajust the modes 
       IF(I_ .LT. 0) THEN
@@ -329,8 +349,15 @@ CONTAINS
             DO iky=1,local_nky
               IF ( (kxarray_full(ikx+local_nkx_offset) .EQ. kx_) .AND. &
                    (kyarray_full(iky+local_nky_offset) .EQ. ky_) ) THEN
-                WRITE(*,'(A,F5.3,A,F5.3,A,G9.2)') '-init (kx=',kx_,',ky=',ky_,') with Amp= ',A_
-                moments(:,:,:,iky,ikx,:,:) = A_
+                WRITE(*,'(A,F5.3,A,F5.3,A,I3,A,G9.2)') '-init (kx=',kx_,',ky=',ky_,',kz=',K_,') with Amp= ',A_
+                DO iz = 1,local_nz+ngz
+                  zfac = A_*EXP(imagu*REAL(K_,xp)*zarray(iz,ieven))
+                  IF (mode_only00(im)) THEN
+                    moments(:,ip0,ij0,iky,ikx,iz,:) = zfac
+                  ELSE
+                    moments(:,:,:,iky,ikx,iz,:) = zfac
+                  ENDIF
+                ENDDO
               ENDIF
             ENDDO
           ENDDO
