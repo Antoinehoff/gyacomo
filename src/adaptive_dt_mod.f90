@@ -64,6 +64,11 @@ MODULE adaptive_dt
   INTEGER,  PARAMETER :: N_KEEP   = 6         ! extreme Ritz values kept per block for the omega table
   REAL(xp) :: R_max = 0._xp                   ! radius of the smallest disk containing the stability region
   REAL(xp) :: flutter_factor = 0._xp          ! velocity bound of the magnetic flutter bracket
+  ! rate bounds of the parallel nonlinearity (PARNL), per unit of |grad_par phi|,
+  ! of |grad_par psi| and of |psi| (see compute_omega_nl)
+  REAL(xp) :: parnl_gphi_factor = 0._xp, parnl_gpsi_factor = 0._xp, parnl_psi_factor = 0._xp
+  ! largest modified wavenumber of the centered 4th order z stencil (dz_usu), times dz
+  REAL(xp), PARAMETER :: KZ_EFF_DZ = 1.3722_xp
   REAL(xp) :: omega_tab_max = 0._xp, domega_tab = 0._xp
   REAL(xp), DIMENSION(:), ALLOCATABLE :: inv_h_tab    ! 1/h_stab on the omega grid (0 = no limit)
   COMPLEX(xp), DIMENSION(:), ALLOCATABLE :: ritz_list ! kept (inflated) Ritz values of the local blocks
@@ -195,13 +200,14 @@ CONTAINS
     ! Called once after the initial state is set and before the first
     ! diagnostic: measures the limits and sets the first time step.
     USE basic,            ONLY: speak, time, tmax, change_dt, dt
-    USE model,            ONLY: EM
-    USE grid,             ONLY: pmax
-    USE species,          ONLY: sqrt_tau_o_sigma
+    USE model,            ONLY: EM, PARNL, rho_star, PARNL_ELEC_ONLY
+    USE grid,             ONLY: pmax, local_na, inv_deltaz
+    USE species,          ONLY: sqrt_tau_o_sigma, q_o_sqrt_tau_sigma, q
     USE time_integration, ONLY: numerical_scheme
     IMPLICIT NONE
     CHARACTER(len=256) :: str
-    REAL(xp) :: dt0
+    REAL(xp) :: dt0, c
+    INTEGER  :: ia
     IF (.NOT. use_adaptive_dt) RETURN
     CALL speak('Adaptive time step [',1)
     CALL setup_stability
@@ -212,6 +218,23 @@ CONTAINS
       '>> ERROR << ADAPTIVE_DT needs a scheme with a stability interval on the imaginary axis (RK3, SSP_RK3, ODE23, RK4, DOPRI5)'
     flutter_factor = 0._xp
     IF (EM) flutter_factor = MAXVAL(sqrt_tau_o_sigma)*hermite_ladder_radius(pmax)
+    ! Parallel nonlinearity, largest over the species it applies to:
+    !   rho* q/(sigma sqrt(tau)) sqrt(p) grad_par<phi> N^{p-1}  couples the Hermite ladder
+    !   rho* q/sigma^2 (p+1) grad_par<psi> N^p                  is a local rate
+    !   rho* q/sigma^2 <psi> grad_par N^p                       advects along z
+    parnl_gphi_factor = 0._xp; parnl_gpsi_factor = 0._xp; parnl_psi_factor = 0._xp
+    IF (TRIM(PARNL) .NE. 'none') THEN
+      DO ia = 1,local_na
+        IF (PARNL_ELEC_ONLY .AND. (q(ia) .GT. 0._xp)) CYCLE
+        c = rho_star*ABS(q_o_sqrt_tau_sigma(ia))
+        parnl_gphi_factor = MAX(parnl_gphi_factor, c*hermite_ladder_radius(pmax))
+        IF (TRIM(PARNL) .EQ. 'full') THEN
+          c = c*sqrt_tau_o_sigma(ia)
+          parnl_gpsi_factor = MAX(parnl_gpsi_factor, c*REAL(pmax+1,xp))
+          parnl_psi_factor  = MAX(parnl_psi_factor,  c*KZ_EFF_DZ*inv_deltaz)
+        ENDIF
+      ENDDO
+    ENDIF
     IF (estimate_dt_lin) THEN
       CALL estimate_linear_limit
       WRITE(str,'(A,ES11.4,A,F8.3,A,F8.3,A,ES11.3,A,ES11.3,A,ES8.1,A)') '-linear limit dt_lin = ', dt_lin, &
@@ -1136,19 +1159,28 @@ CONTAINS
   !! background zonal mode), tau/q dBpar, and psi scaled by the parallel
   !! velocity bound of the flutter bracket. The gyroaverage kernels are bounded
   !! by one, so the bare potentials give an upper bound. Zero in linear runs.
+  !! With the parallel nonlinearity (PARNL), the rates of its three products are
+  !! added, from the (x,y) maxima of the parallel gradients of the bare phi and
+  !! psi and of psi itself (factors set in adaptive_dt_init).
   SUBROUTINE compute_omega_nl
     USE fields,  ONLY: phi, psi, dBpar
     USE grid,    ONLY: local_nky, local_nkx, local_nz, ngz_o2, total_nkx, Ny, &
-                       kxarray, kyarray, AA_x, AA_y, iky0, contains_kx0, contains_ky0, deltakx
+                       kxarray, kyarray, AA_x, AA_y, iky0, contains_kx0, contains_ky0, deltakx, &
+                       ieven, inv_deltaz
     USE model,   ONLY: LINEARITY, EM, BPAR, ZFrate, ikxZF, ZF_ONLY
     USE species, ONLY: tau_q
-    USE fourier, ONLY: grad_xy_max
+    USE fourier, ONLY: grad_xy_max, kxky_to_real, real_data_f
+    USE geometry,       ONLY: gradz_coeff
+    USE calculus,       ONLY: dz_usu
+    USE ExB_shear_flow, ONLY: ExB_NL_factor
+    USE prec_const,     ONLY: c_xp_r
     USE mpi
     IMPLICIT NONE
     COMPLEX(xp), DIMENSION(local_nky,local_nkx) :: F
+    REAL(c_xp_r), DIMENSION(:,:), ALLOCATABLE   :: f_r
     REAL(xp), DIMENSION(2) :: keff
     REAL(xp) :: kx_eff, ky_eff, w, wz, wloc, tauq_max, zf_amp
-    INTEGER  :: iky, ikx, iz, izi, ierr, ikxExBp, ikxExBn
+    INTEGER  :: iky, ikx, iz, izi, ierr, ikxExBp, ikxExBn, k
     omega_nl = 0._xp
     IF (TRIM(LINEARITY) .NE. 'nonlinear') RETURN
     ! largest wavenumbers the bracket keeps (kx moves under ExB shear)
@@ -1189,6 +1221,27 @@ CONTAINS
         F = psi(:,:,izi)
         CALL grad_xy_max(kyarray, kxarray, AA_y, AA_x, local_nky, total_nkx, Ny, F, kx_eff, ky_eff, w)
         wz = wz + flutter_factor*w
+      ENDIF
+      IF (parnl_gphi_factor .GT. 0._xp) THEN
+        IF (.NOT. ALLOCATED(f_r)) ALLOCATE(f_r(SIZE(real_data_f,1),SIZE(real_data_f,2)))
+        ! parallel gradient of phi (rows beyond Ny are FFTW padding)
+        F = (0._xp, 0._xp)
+        DO k = -2,2
+          F = F + dz_usu(k)*phi(:,:,izi+k)
+        ENDDO
+        CALL kxky_to_real(AA_y, AA_x, local_nky, total_nkx, F, .FALSE., ExB_NL_factor, f_r)
+        wz = wz + parnl_gphi_factor*ABS(gradz_coeff(izi,ieven))*inv_deltaz*MAXVAL(ABS(f_r(1:Ny,:)))
+        IF (parnl_gpsi_factor .GT. 0._xp) THEN
+          F = (0._xp, 0._xp)
+          DO k = -2,2
+            F = F + dz_usu(k)*psi(:,:,izi+k)
+          ENDDO
+          CALL kxky_to_real(AA_y, AA_x, local_nky, total_nkx, F, .FALSE., ExB_NL_factor, f_r)
+          wz = wz + parnl_gpsi_factor*ABS(gradz_coeff(izi,ieven))*inv_deltaz*MAXVAL(ABS(f_r(1:Ny,:)))
+          F = psi(:,:,izi)
+          CALL kxky_to_real(AA_y, AA_x, local_nky, total_nkx, F, .FALSE., ExB_NL_factor, f_r)
+          wz = wz + parnl_psi_factor*ABS(gradz_coeff(izi,ieven))*MAXVAL(ABS(f_r(1:Ny,:)))
+        ENDIF
       ENDIF
       wloc = MAX(wloc, wz)
     ENDDO

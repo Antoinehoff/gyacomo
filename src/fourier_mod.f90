@@ -17,7 +17,7 @@ MODULE fourier
 
     !! Module accessible routines
     PUBLIC :: init_grid_distr_and_plans, poisson_bracket_and_sum, finalize_plans, apply_inv_ExB_NL_factor
-    PUBLIC :: grad_xy_max
+    PUBLIC :: grad_xy_max, kxky_to_real
 
     !! Module variables
     !! 2D fft specific variables (C interface)
@@ -374,6 +374,53 @@ END SUBROUTINE fft1D_plans
 #endif
         sum_real_ = sum_real_ - real_data_f*real_data_g*inv_Ny*inv_Nx
     END SUBROUTINE poisson_bracket_and_sum
+    !******************************************************************************!
+
+    !******************************************************************************!
+    !!! Bring one (ky,kx) field to real space, f_real_ = F(y, local x), with the
+    !   same transposition, ExB shear factor, anti-aliasing and c2r transform as
+    !   the Poisson bracket above. Used by the parallel nonlinearity
+    !   (nonlinear_mod): its products carry no perpendicular derivative, so they
+    !   are formed in real space by the caller and added to the same buffer as
+    !   the bracket. As there, the c2r output is the physical field (the 1/NxNy
+    !   normalization of the code sits on the r2c side).
+    !   Collective over the ky communicator, like poisson_bracket_and_sum.
+    SUBROUTINE kxky_to_real( AA_y, AA_x, local_nky, total_nkx, F_,&
+                             ExB_NL_CORRECTION, ExB_NL_factor, f_real_)
+        IMPLICIT NONE
+        INTEGER,                                  INTENT(IN) :: local_nky,total_nkx
+        REAL(xp), DIMENSION(local_nky),           INTENT(IN) :: AA_y
+        REAL(xp), DIMENSION(total_nkx),           INTENT(IN) :: AA_x
+        COMPLEX(c_xp_c), DIMENSION(local_nky,total_nkx), &
+                                                  INTENT(IN) :: F_
+        COMPLEX(xp), DIMENSION(total_nkx,local_nky), &
+                                                  INTENT(IN) :: ExB_NL_factor
+        LOGICAL,                                  INTENT(IN) :: ExB_NL_CORRECTION
+        REAL(c_xp_r), DIMENSION(:,:),             INTENT(OUT):: f_real_
+        ! local variables (c2r destroys its input, hence the copy)
+        INTEGER :: ikx,iky
+        COMPLEX(xp), DIMENSION(total_nkx,local_nky) :: Ft
+        DO iky = 1,local_nky
+                DO ikx = 1,total_nkx
+                        Ft(ikx,iky) = F_(iky,ikx)
+                ENDDO
+        ENDDO
+        ! Apply the ExB shear correction factor exp(ixkySJdT)
+        IF(ExB_NL_CORRECTION) &
+            CALL apply_ExB_NL_factor(Ft,ExB_NL_factor)
+        ! Anti Aliasing
+        DO iky = 1,local_nky
+                DO ikx = 1,total_nkx
+                        Ft(ikx,iky) = Ft(ikx,iky)*AA_y(iky)*AA_x(ikx)
+                ENDDO
+        ENDDO
+#ifdef SINGLE_PRECISION
+        call fftwf_mpi_execute_dft_c2r(planb, Ft, real_data_f)
+#else
+        call fftw_mpi_execute_dft_c2r(planb, Ft, real_data_f)
+#endif
+        f_real_ = real_data_f
+    END SUBROUTINE kxky_to_real
     !******************************************************************************!
 
     !******************************************************************************!
