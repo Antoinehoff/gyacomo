@@ -11,6 +11,8 @@ MODULE model
   INTEGER,  PUBLIC, PROTECTED ::    N_HD =  4         ! order of numerical perpendicular spatial diffusion
   INTEGER,  PUBLIC, PROTECTED ::   N_HDz =  4         ! order of numerical parallel spatial diffusion
   LOGICAL,  PUBLIC, PROTECTED ::   HDz_h =  .false.    ! to apply z-hyperdiffusion on non adiab part
+  LOGICAL,  PUBLIC, PROTECTED :: CONS_DZ =  .false.    ! parallel streaming derivative in the form that cancels the mirror
+                                                      ! term exactly in the free energy budget (collocated z grid only)
   REAL(xp), PUBLIC, PROTECTED ::    mu_z =  0._xp     ! spatial    z-Hyperdiffusivity coefficient (for num. stability)
   REAL(xp), PUBLIC, PROTECTED ::    mu_p =  0._xp     ! kinetic para hyperdiffusivity coefficient (for num. stability)
   REAL(xp), PUBLIC, PROTECTED ::    mu_j =  0._xp     ! kinetic perp hyperdiffusivity coefficient (for num. stability)
@@ -72,7 +74,7 @@ CONTAINS
 
     NAMELIST /MODEL/     LINEARITY, RM_LD_T_EQ, FORCE_SYMMETRY, MHD_PD, &
                          Na, ADIAB_E, ADIAB_I, q_i, tau_i, &
-                         mu_x, mu_y, N_HD, N_HDz, HDz_h, mu_z, mu_p, mu_j, HYP_V, &
+                         mu_x, mu_y, N_HD, N_HDz, HDz_h, CONS_DZ, mu_z, mu_p, mu_j, HYP_V, &
                          nu, k_gB, k_cB, k_mB, k_tB, k_ldB, &
                          beta, BPAR, PARNL, rho_star, PARNL_ELEC_ONLY, &
                          ExBrate, ExB_NL_CORRECTION,&
@@ -132,6 +134,13 @@ CONTAINS
         CALL speak('WARNING: RM_LD_T_EQ removes most of the delta B_par parallel force',0)
     ENDIF
 
+    ! Free energy conserving parallel streaming derivative (processing_mod)
+    IF(CONS_DZ) THEN
+      IF(SG) &
+        ERROR STOP '>> ERROR << CONS_DZ is not implemented on the staggered z grid, set SG = .false.'
+      CALL speak('Parallel streaming derivative in its free energy conserving form (CONS_DZ)',1)
+    ENDIF
+
     ! Parallel nonlinearity. Like BPAR without beta, it is silently a no-op
     ! where it has nothing to act on (linear run, no parallel direction).
     SELECT CASE(TRIM(PARNL))
@@ -187,6 +196,7 @@ CONTAINS
     CALL attach(fid, TRIM(str),      "N_HD",    N_HD)
     CALL attach(fid, TRIM(str),      "mu_z",    mu_z)
     CALL attach(fid, TRIM(str),     "HDz_h",   HDz_h)
+    CALL attach(fid, TRIM(str),   "CONS_DZ", CONS_DZ)
     CALL attach(fid, TRIM(str),      "mu_p",    mu_p)
     CALL attach(fid, TRIM(str),      "mu_j",    mu_j)
     CALL attach(fid, TRIM(str),     "HYP_V",   HYP_V)
