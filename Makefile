@@ -202,7 +202,8 @@ $(OBJDIR)/CLA_mod.o $(OBJDIR)/vmec_mod.o
 	 $(OBJDIR)/fields_mod.o $(OBJDIR)/array_mod.o $(OBJDIR)/model_mod.o \
 	 $(OBJDIR)/time_integration_mod.o $(OBJDIR)/closure_mod.o $(OBJDIR)/fourier_mod.o \
 	 $(OBJDIR)/parallel_mod.o $(OBJDIR)/species_mod.o $(OBJDIR)/geometry_mod.o \
-	 $(OBJDIR)/nonlinear_mod.o $(OBJDIR)/stepon.o
+	 $(OBJDIR)/nonlinear_mod.o $(OBJDIR)/stepon.o \
+	 $(OBJDIR)/calculus_mod.o $(OBJDIR)/ExB_shear_flow_mod.o
 	$(F90) -c $(F90FLAGS) $(FPPFLAGS) $(EXTMOD) $(EXTINC) src/adaptive_dt_mod.f90 -o $@
 
  $(OBJDIR)/advance_field_mod.o : src/advance_field_mod.f90 \
@@ -270,7 +271,7 @@ $(OBJDIR)/CLA_mod.o $(OBJDIR)/vmec_mod.o
      $(OBJDIR)/basic_mod.o $(OBJDIR)/fields_mod.o \
 	 $(OBJDIR)/grid_mod.o $(OBJDIR)/initial_mod.o $(OBJDIR)/model_mod.o \
 	 $(OBJDIR)/time_integration_mod.o $(OBJDIR)/parallel_mod.o $(OBJDIR)/units_mod.o \
-	 $(OBJDIR)/linear_growth_mod.o $(OBJDIR)/adaptive_dt_mod.o
+	 $(OBJDIR)/linear_growth_mod.o $(OBJDIR)/adaptive_dt_mod.o $(OBJDIR)/nonlinear_mod.o
 	$(F90) -c $(F90FLAGS) $(FPPFLAGS) $(EXTMOD) $(EXTINC) src/diagnostics_mod.f90 -o $@
 
  $(OBJDIR)/endrun.o : src/endrun.f90 \
@@ -355,7 +356,8 @@ $(OBJDIR)/CLA_mod.o $(OBJDIR)/vmec_mod.o
  $(OBJDIR)/nonlinear_mod.o : src/nonlinear_mod.f90 \
  	 $(OBJDIR)/array_mod.o $(OBJDIR)/basic_mod.o $(OBJDIR)/ExB_shear_flow_mod.o \
 	 $(OBJDIR)/fourier_mod.o $(OBJDIR)/fields_mod.o $(OBJDIR)/grid_mod.o $(OBJDIR)/model_mod.o\
-	 $(OBJDIR)/prec_const_mod.o $(OBJDIR)/time_integration_mod.o
+	 $(OBJDIR)/prec_const_mod.o $(OBJDIR)/time_integration_mod.o \
+	 $(OBJDIR)/geometry_mod.o $(OBJDIR)/calculus_mod.o $(OBJDIR)/species_mod.o $(OBJDIR)/closure_mod.o
 	$(F90) -c $(F90FLAGS) $(FPPFLAGS) $(EXTMOD) $(EXTINC) src/nonlinear_mod.f90 -o $@
 
  $(OBJDIR)/numerics_mod.o : src/numerics_mod.f90 \
@@ -462,7 +464,8 @@ CHK_AUTO   = $(if $(F90_IS_GNU),-O1 -g -fcheck=all -fbacktrace -ffree-line-lengt
 UNIT_PROGS = test_prec_const test_utility test_lag_interp test_calculus \
              test_numerics test_coeff test_grid test_time_integration \
              test_ExB_shear_flow test_linear_growth test_bpar test_staggered_z \
-             test_adaptive_dt test_vmec test_adiab_e test_nonlinear_closure
+             test_adaptive_dt test_vmec test_adiab_e test_nonlinear_closure \
+             test_parnl test_cons_dz
 UNIT_EXECS = $(addprefix $(UNITBINDIR)/,$(UNIT_PROGS))
 UNIT_OBJS  = $(addprefix $(UNITOBJDIR)/,$(addsuffix .o,$(UNIT_PROGS)))
 
@@ -489,6 +492,12 @@ ADT_MODES = hyperdiff cfl
 # closure is a command line argument.
 NLC_MODES = full_sum anti_laguerre_aliasing anti_laguerre_aliasing_sym truncation truncation_nmax1
 
+# And for the parallel nonlinearity suite: one PARNL setting per process.
+PARNL_MODES = phi full nobeta elec_only none
+
+# And for the conserving parallel derivative suite: CONS_DZ on or off per process.
+CONSDZ_MODES = on off
+
 check:
 	@$(MAKE) --no-print-directory run-unit-tests \
 	    OBJDIR=$(PREFIX)/obj/unit MODDIR=$(PREFIX)/mod/unit
@@ -502,7 +511,7 @@ run-unit-tests: dirs unitdirs src/srcinfo.h $(UNIT_EXECS)
 	@echo "== running unit tests =="
 	@echo ""
 	@fail=0; \
-	for t in $(filter-out $(UNITBINDIR)/test_time_integration $(UNITBINDIR)/test_ExB_shear_flow $(UNITBINDIR)/test_bpar $(UNITBINDIR)/test_adaptive_dt $(UNITBINDIR)/test_nonlinear_closure,$(UNIT_EXECS)); do \
+	for t in $(filter-out $(UNITBINDIR)/test_time_integration $(UNITBINDIR)/test_ExB_shear_flow $(UNITBINDIR)/test_bpar $(UNITBINDIR)/test_adaptive_dt $(UNITBINDIR)/test_nonlinear_closure $(UNITBINDIR)/test_parnl $(UNITBINDIR)/test_cons_dz,$(UNIT_EXECS)); do \
 	  $(TESTRUNNER) $$t || fail=`expr $$fail + 1`; \
 	done; \
 	for s in $(TI_SCHEMES); do \
@@ -519,6 +528,12 @@ run-unit-tests: dirs unitdirs src/srcinfo.h $(UNIT_EXECS)
 	done; \
 	for m in $(NLC_MODES); do \
 	  $(TESTRUNNER) $(UNITBINDIR)/test_nonlinear_closure $$m || fail=`expr $$fail + 1`; \
+	done; \
+	for m in $(PARNL_MODES); do \
+	  $(TESTRUNNER) $(UNITBINDIR)/test_parnl $$m || fail=`expr $$fail + 1`; \
+	done; \
+	for m in $(CONSDZ_MODES); do \
+	  $(TESTRUNNER) $(UNITBINDIR)/test_cons_dz $$m || fail=`expr $$fail + 1`; \
 	done; \
 	if [ $$fail -eq 0 ]; then \
 	  echo "== all unit tests passed =="; \
