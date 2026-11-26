@@ -12,7 +12,7 @@ CONTAINS
                           diff_dz_coeff,diff_kx_coeff,diff_ky_coeff,diff_p_coeff,diff_j_coeff,&
                           parray,jarray,kxarray, kyarray, kp2array
     USE basic
-    USE closure,    ONLY: evolve_mom
+    USE closure,    ONLY: evolve_mom, lf_drift1_active, lf_mirror_trunc, lf_ipg1, lf_gdrift
     USE prec_const
     USE collision
     USE time_integration
@@ -63,6 +63,10 @@ CONTAINS
                   Tnapj   = xnapj(ia,ip,ij)* nadiab_moments(ia,ipi,    iji,  iky,ikx,izi)
                   ! term propto n^{p+2,j}
                   Tnapp2j = xnapp2j(ia,ip) * nadiab_moments(ia,ipi+pp2,iji,  iky,ikx,izi)
+                  ! Landau-fluid closure: the P+1 ghost carries the parallel closure; in the
+                  ! curvature term of the p = P-1 row use the curvature closure of its ladder
+                  IF (lf_drift1_active .AND. (ipi+pp2 .EQ. lf_ipg1)) &
+                    Tnapp2j = xnapp2j(ia,ip) * lf_gdrift(ia,ij,iky,ikx,iz)
                   ! term propto n^{p-2,j}
                   Tnapm2j = xnapm2j(ia,ip) * nadiab_moments(ia,ipi-pp2,iji,  iky,ikx,izi)
                   ! term propto n^{p,j+1}
@@ -83,6 +87,10 @@ CONTAINS
                   Tnapp1jm1 = ynapp1jm1(ia,ip,ij) * interp_napj(ia,ipi+1,iji-1,iky,ikx,iz)
                   Tnapm1j   = ynapm1j  (ia,ip,ij) * interp_napj(ia,ipi-1,iji  ,iky,ikx,iz)
                   Tnapm1jm1 = ynapm1jm1(ia,ip,ij) * interp_napj(ia,ipi-1,iji-1,iky,ikx,iz)
+                  ! Landau-fluid closure: mirror terms of the p = P row see N_{P+1} = 0 unless lf_mirror
+                  IF (lf_mirror_trunc .AND. (ipi+1 .EQ. lf_ipg1)) THEN
+                    Tnapp1j = 0._xp; Tnapp1jm1 = 0._xp
+                  ENDIF
                   ! Trapping terms
                   Unapm1j   = znapm1j  (ia,ip,ij) * interp_napj(ia,ipi-1,iji  ,iky,ikx,iz)
                   Unapm1jp1 = znapm1jp1(ia,ip,ij) * interp_napj(ia,ipi-1,iji+1,iky,ikx,iz)

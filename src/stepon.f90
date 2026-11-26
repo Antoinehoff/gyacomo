@@ -223,7 +223,7 @@ END SUBROUTINE stepon
    !! its RHS can be assembled.
    SUBROUTINE close_and_solve_fields
       USE basic,   ONLY: chrono_pois, chrono_clos, chrono_ghst, start_chrono, stop_chrono
-      USE closure, ONLY: apply_closure_model
+      USE closure, ONLY: apply_closure_model, apply_landau_fluid_closure, hierarchy_closure
       USE ghosts,  ONLY: update_ghosts_moments, update_ghosts_EM
       IMPLICIT NONE
       ! Closure enforcement of moments
@@ -244,6 +244,18 @@ END SUBROUTINE stepon
       CALL start_chrono(chrono_ghst)
         CALL update_ghosts_EM
       CALL stop_chrono(chrono_ghst)
+
+      ! Landau-fluid closure: the ghost moments are built from the non adiabatic
+      ! moments of the new state, hence after the field solve, and need their
+      ! own ghost exchange
+      IF (hierarchy_closure .EQ. 'landau_fluid') THEN
+        CALL start_chrono(chrono_clos)
+          CALL apply_landau_fluid_closure
+        CALL stop_chrono(chrono_clos)
+        CALL start_chrono(chrono_ghst)
+          CALL update_ghosts_moments
+        CALL stop_chrono(chrono_ghst)
+      ENDIF
    END SUBROUTINE close_and_solve_fields
 
 END MODULE stepper

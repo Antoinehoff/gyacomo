@@ -934,6 +934,7 @@ CONTAINS
     USE model,     ONLY: FORCE_SYMMETRY
     USE parallel,  ONLY: my_id, comm_pz, comm_ky
     USE nonlinear, ONLY: compute_Sapj
+    USE closure, ONLY: lf_gdrift, lf_restore_drift_ghost
     USE mpi
     IMPLICIT NONE
     INTEGER  :: nblocks_global, nblocks_local, nchunks, ic, ib, im, k, me, info, nacc, ierr, m, owner
@@ -941,6 +942,7 @@ CONTAINS
     REAL(xp) :: t0, dt_lin_loc, hblk, hk, rel, best_rel
     REAL(xp), DIMENSION(4) :: lim_buf
     COMPLEX(xp), DIMENSION(:,:,:), ALLOCATABLE :: H
+    COMPLEX(xp), ALLOCATABLE :: lf_gdrift_save(:,:,:,:,:)
     COMPLEX(xp), DIMENSION(:,:),   ALLOCATABLE :: Hb
     COMPLEX(xp), DIMENSION(:),     ALLOCATABLE :: eig, lam
     REAL(xp),    DIMENSION(:),     ALLOCATABLE :: res, hlam
@@ -969,6 +971,7 @@ CONTAINS
     ALLOCATE(phi_save(SIZE(phi,1),SIZE(phi,2),SIZE(phi,3)))
     ALLOCATE(psi_save(SIZE(psi,1),SIZE(psi,2),SIZE(psi,3)))
     ALLOCATE(dBpar_save(SIZE(dBpar,1),SIZE(dBpar,2),SIZE(dBpar,3)))
+    IF (ALLOCATED(lf_gdrift)) lf_gdrift_save = lf_gdrift
     moments_save = moments(:,:,:,:,:,:,1)
     phi_save = phi; psi_save = psi; dBpar_save = dBpar
     ! results
@@ -1037,6 +1040,7 @@ CONTAINS
     ! the field solve of the moments, e.g. INIT_OPT = 'phi')
     moments(:,:,:,:,:,:,1) = moments_save
     phi = phi_save; psi = psi_save; dBpar = dBpar_save
+    IF (ALLOCATED(lf_gdrift_save)) CALL lf_restore_drift_ghost(lf_gdrift_save)
     DEALLOCATE(moments_save, phi_save, psi_save, dBpar_save)
     CALL compute_Sapj ! S(phi_0,N_0) as initialize leaves it
     DEALLOCATE(eig, lam, res, hlam, acc)
