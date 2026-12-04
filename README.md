@@ -103,7 +103,7 @@ Gyacomo solves the gyrokinetic Boltzmann equation projected onto a Hermite-Lague
 Detailed installation and usage instructions are available on the [Gyacomo Wiki](https://gitlab.epfl.ch/ahoffman/Gyacomo/-/wikis/home).
 You can analyze Gyacomo simulations either with matlab scripts stored [here](https://github.com/Antoinehoff/gyacomo-postprocessing) or with python Jupyter notebook with [here](https://github.com/Antoinehoff/personal_gkyl_scripts).
 
-> 🔧 Note: the *gyrokinetic* Sugama, Landau and Lorentz operators (`GK_CO = .t.`) need matrix files precomputed with **COSOlver** (`mat_file` in `&COLLISION`). Their drift-kinetic forms are built in the code, see below.
+> 🔧 Note: the *gyrokinetic* Sugama, improved Sugama, Landau and Lorentz operators (`GK_CO = .t.`) need a matrix file (`mat_file` in `&COLLISION`). The files are written by the Python package in `cosolver/` (`python -m cosolver --model SG --pmax 20 --jmax 10`, see `cosolver/README.md`), which replaces the original **COSOlver**. Their drift-kinetic forms are built in the code, see below.
 
 ### Collision operators without matrix files
 

@@ -59,7 +59,7 @@ CONTAINS
       CASE ('SG','sugama','Sugama')
         collision_model = 'SG'
         cosolver_coll   = .true.
-      ! improved Sugama (Sugama et al. 2019), built in the code only
+      ! improved Sugama (Sugama et al. 2019)
       CASE ('IS','improved_sugama','improved-sugama','ISG')
         collision_model = 'IS'
         cosolver_coll   = .true.
@@ -80,11 +80,9 @@ CONTAINS
         ERROR STOP '>> ERROR << collision model not recognized!!'
     END SELECT
     ! The matrices built in the code are drift-kinetic: a gyrokinetic (k_perp
-    ! dependent) operator still needs a COSOlver file.
+    ! dependent) operator needs a matrix file (written by the cosolver package).
     IF(cosolver_coll .AND. (TRIM(mat_file) .EQ. 'none') .AND. GK_CO) &
-      ERROR STOP '>> ERROR << without mat_file, SG/IS/LD/LR are built drift-kinetic: set GK_CO = .false. (or give a COSOlver mat_file)'
-    IF(cosolver_coll .AND. (TRIM(mat_file) .NE. 'none') .AND. (collision_model .EQ. 'IS')) &
-      ERROR STOP '>> ERROR << the improved Sugama operator is built in the code only: set mat_file = none'
+      ERROR STOP '>> ERROR << without mat_file, SG/IS/LD/LR are built drift-kinetic: set GK_CO = .false. (or give a matrix file, see cosolver/)'
 
   END SUBROUTINE collision_readinputs
 

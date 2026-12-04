@@ -299,7 +299,8 @@ $(OBJDIR)/CLA_mod.o $(OBJDIR)/vmec_mod.o
  $(OBJDIR)/geometry_mod.o : src/geometry_mod.f90 \
  	 $(OBJDIR)/array_mod.o $(OBJDIR)/calculus_mod.o $(OBJDIR)/circular_mod.o \
 	 $(OBJDIR)/miller_mod.o $(OBJDIR)/grid_mod.o $(OBJDIR)/model_mod.o \
-	 $(OBJDIR)/prec_const_mod.o $(OBJDIR)/utility_mod.o $(OBJDIR)/vmec_mod.o
+	 $(OBJDIR)/prec_const_mod.o $(OBJDIR)/utility_mod.o $(OBJDIR)/vmec_mod.o \
+	 $(OBJDIR)/species_mod.o
 	$(F90) -c $(F90FLAGS) $(FPPFLAGS) $(EXTMOD) $(EXTINC) src/geometry_mod.f90 -o $@
 
  $(OBJDIR)/vmec_mod.o : src/vmec_mod.f90 \
