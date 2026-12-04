@@ -174,7 +174,7 @@ $(OBJDIR)/diagnose.o : src/srcinfo.h
 # Main source dependencies
 FOBJ=$(OBJDIR)/adaptive_dt_mod.o $(OBJDIR)/advance_field_mod.o $(OBJDIR)/array_mod.o $(OBJDIR)/auxval.o \
 $(OBJDIR)/basic_mod.o $(OBJDIR)/coeff_mod.o $(OBJDIR)/closure_mod.o $(OBJDIR)/circular_mod.o \
-$(OBJDIR)/collision_mod.o $(OBJDIR)/nonlinear_mod.o $(OBJDIR)/control.o \
+$(OBJDIR)/collision_mod.o $(OBJDIR)/coulomb_matrices_mod.o $(OBJDIR)/nonlinear_mod.o $(OBJDIR)/control.o \
 $(OBJDIR)/diagnostics_mod.o $(OBJDIR)/endrun.o \
 $(OBJDIR)/ExB_shear_flow_mod.o \
 $(OBJDIR)/fields_mod.o $(OBJDIR)/fourier_mod.o $(OBJDIR)/geometry_mod.o \
@@ -263,9 +263,12 @@ $(OBJDIR)/CLA_mod.o $(OBJDIR)/vmec_mod.o
      $(OBJDIR)/adaptive_dt_mod.o
 	$(F90) -c $(F90FLAGS) $(FPPFLAGS) $(EXTMOD) $(EXTINC) src/control.f90 -o $@
 
+ $(OBJDIR)/coulomb_matrices_mod.o : src/coulomb_matrices_mod.f90
+	$(F90) -c $(F90FLAGS) $(FPPFLAGS) $(EXTMOD) $(EXTINC) src/coulomb_matrices_mod.f90 -o $@
+
  $(OBJDIR)/cosolver_interface_mod.o : src/cosolver_interface_mod.f90 \
    $(OBJDIR)/grid_mod.o $(OBJDIR)/array_mod.o $(OBJDIR)/model_mod.o $(OBJDIR)/species_mod.o\
-	 $(OBJDIR)/prec_const_mod.o $(OBJDIR)/closure_mod.o
+	 $(OBJDIR)/prec_const_mod.o $(OBJDIR)/closure_mod.o $(OBJDIR)/coulomb_matrices_mod.o
 	$(F90) -c $(F90FLAGS) $(FPPFLAGS) $(EXTMOD) $(EXTINC) src/cosolver_interface_mod.f90 -o $@
 
  $(OBJDIR)/diagnostics_mod.o : src/diagnostics_mod.f90 \
@@ -469,7 +472,7 @@ UNIT_PROGS = test_prec_const test_utility test_lag_interp test_calculus \
              test_numerics test_coeff test_grid test_time_integration \
              test_ExB_shear_flow test_linear_growth test_bpar test_staggered_z \
              test_adaptive_dt test_vmec test_adiab_e test_nonlinear_closure \
-             test_parnl test_cons_dz \
+             test_parnl test_cons_dz test_coulomb_matrices \
              test_landau_fluid_closure test_gather test_restart_load
 UNIT_EXECS = $(addprefix $(UNITBINDIR)/,$(UNIT_PROGS))
 UNIT_OBJS  = $(addprefix $(UNITOBJDIR)/,$(addsuffix .o,$(UNIT_PROGS)))

@@ -25,6 +25,7 @@ make check TESTRUNNER="mpirun -np 1"
 | `test_lag_interp` | `lag_interp_mod` | cubic exactness of the interpolator and its derivative, on ascending and descending grids, real, complex and 2D |
 | `test_calculus` | `calculus_mod` | polynomial exactness and order of accuracy of every z stencil, the staggered half-cell offsets, and the too-few-ghosts guard |
 | `test_numerics` | `numerics_mod` | `taylor_kernel_n` against the closed form `y^n exp(-y)/n!` |
+| `test_coulomb_matrices` | `coulomb_matrices` | the drift-kinetic Landau, Sugama, improved Sugama and pitch-angle pair matrices built in the code against reference matrices (`fixtures/coulomb_matrices_ref.txt`, written by the standalone NumPy/SciPy script `coulomb_matrices_reference.py`) for like-species, electron-ion, ion-electron and unequal-temperature pairs up to (P,J) = (10,5), to 1e-10; for the like-species LD, SG, IS and LR operators the vanishing density, momentum (not LR) and energy rows, symmetry and a non-positive diagonal; the Lorentz limit `C_10,10 = -8/(3 sqrt(pi))` of the electron-ion test part |
 | `test_coeff` | `coeff_mod` | Laguerre triple products `d_nks` against exact rational values, plus the symmetry that `build_dnjs_table` assumes |
 | `test_grid` | `grid_mod` | spacings, Fourier mode ordering, ghost cell layout, index shortcuts, Simpson weights and `simpson_rule_z` |
 | `test_time_integration` | `time_integration_mod` | every Butcher tableau against the Runge-Kutta order conditions for the order its name claims |

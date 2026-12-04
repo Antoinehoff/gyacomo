@@ -3,7 +3,7 @@ module cosolver_interface
 USE prec_const, ONLY: xp, mpi_xp_c
 IMPLICIT NONE
 PRIVATE
-PUBLIC :: load_COSOlver_mat, compute_cosolver_coll
+PUBLIC :: load_COSOlver_mat, compute_cosolver_coll, build_native_coll_mat
 
 CONTAINS
   !******************************************************************************!
@@ -302,8 +302,65 @@ CONTAINS
         Cab_F = 0._xp;
         Cab_T = 0._xp;
       ENDIF
-      ! Build the self matrix   
-      ! nuCself = nuaa*Caa + sum_b_neq_a nu_ab Cab_T
+      CALL build_nuCself
+      CALL speak('============DONE===========',2)
+
+    END SUBROUTINE load_COSOlver_mat
+
+    !******************************************************************************!
+    !!!!!!! Build the drift-kinetic collision matrices in the code (no file)
+    !******************************************************************************!
+    ! Landau ('LD'), Sugama ('SG'), improved Sugama ('IS') and pitch-angle ('LR')
+    ! matrices of coulomb_matrices, in the normalization of the COSOlver files, so
+    ! that they replace the k_perp = 0 matrices of such a file. Drift-kinetic: one
+    ! matrix for every (kx,ky,z) (GK_CO = .false.).
+    SUBROUTINE build_native_coll_mat(model,INTERSPECIES)
+      USE basic,            ONLY: speak
+      USE grid,             ONLY: pmax, jmax
+      USE array,            ONLY: Caa, Cab_T, Cab_F
+      USE model,            ONLY: Na
+      USE species,          ONLY: sigma, tau
+      USE coulomb_matrices, ONLY: coulomb_pair_matrices
+      IMPLICIT NONE
+      CHARACTER(len=*), INTENT(IN) :: model
+      LOGICAL,          INTENT(IN) :: INTERSPECIES
+      INTEGER,  PARAMETER :: dp = KIND(1.d0)
+      REAL(dp), ALLOCATABLE :: Ct(:,:), Cf(:,:)
+      REAL(dp) :: mu, tr
+      INTEGER  :: ia, ib, nmom
+      CHARACTER(len=128) :: msg
+      WRITE(msg,'(a,a,a,i0,a,i0,a)') '--Building ',TRIM(model),' DK collision matrices (P,J)=(',pmax,',',jmax,')--'
+      CALL speak(TRIM(msg),2)
+      nmom = (pmax+1)*(jmax+1)
+      ALLOCATE(Ct(nmom,nmom), Cf(nmom,nmom))
+      Caa = 0._xp; Cab_T = 0._xp; Cab_F = 0._xp
+      DO ia = 1,Na
+        DO ib = 1,Na
+          IF((ib .NE. ia) .AND. (.NOT. INTERSPECIES)) CYCLE
+          ! mass and temperature ratios m_a/m_b and T_a/T_b (sigma = sqrt(m/m_i))
+          mu = REAL((sigma(ia)/sigma(ib))**2,dp)
+          tr = REAL(tau(ia)/tau(ib),dp)
+          CALL coulomb_pair_matrices(pmax, jmax, mu, tr, model, Ct, Cf)
+          IF(ia .EQ. ib) THEN
+            Caa(ia,:,:,1,1,1) = REAL(Ct + Cf,xp)
+          ELSE
+            Cab_T(ia,ib,:,:,1,1,1) = REAL(Ct,xp)
+            Cab_F(ia,ib,:,:,1,1,1) = REAL(Cf,xp)
+          ENDIF
+        ENDDO
+      ENDDO
+      DEALLOCATE(Ct, Cf)
+      CALL build_nuCself
+      CALL speak('============DONE===========',2)
+    END SUBROUTINE build_native_coll_mat
+
+    ! nuCself = nu_aa Caa + sum_{b /= a} nu_ab Cab_T
+    SUBROUTINE build_nuCself
+      USE grid,    ONLY: total_na
+      USE array,   ONLY: Caa, Cab_T, nuCself
+      USE species, ONLY: nu_ab
+      IMPLICIT NONE
+      INTEGER :: ia, ib
       DO ia = 1,total_na
         nuCself(ia,:,:,:,:,:) = nu_ab(ia,ia)*Caa(ia,:,:,:,:,:)
         DO ib = 1,total_na
@@ -313,8 +370,6 @@ CONTAINS
           ENDIF
         ENDDO
       ENDDO
-      CALL speak('============DONE===========',2)
-
-    END SUBROUTINE load_COSOlver_mat
+    END SUBROUTINE build_nuCself
     !******************************************************************************!
 END MODULE cosolver_interface

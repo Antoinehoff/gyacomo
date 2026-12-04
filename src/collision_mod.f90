@@ -3,11 +3,13 @@ module collision
 USE prec_const, ONLY : xp
 IMPLICIT NONE
 PRIVATE
-CHARACTER(len=32),    PUBLIC, PROTECTED :: collision_model      ! (Lenard-Bernstein: 'LB', Dougherty: 'DG', Sugama: 'SG', Lorentz: 'LR', Landau: 'LD')
+CHARACTER(len=32),    PUBLIC, PROTECTED :: collision_model      ! (Lenard-Bernstein: 'LB', Dougherty: 'DG', Sugama: 'SG', improved Sugama: 'IS', Lorentz: 'LR', Landau: 'LD')
 LOGICAL,              PUBLIC, PROTECTED :: GK_CO        =.true. ! activates GK effects on CO
 LOGICAL,              PUBLIC, PROTECTED :: INTERSPECIES =.true. ! activates interpecies collision
 ! COSOlver matrix file name. The default must not be blank: it is written to the
 ! output file as an attribute, and a zero-length string makes HDF5 complain.
+! With 'none', the SG/IS/LD/LR matrices are built in the code (coulomb_matrices),
+! drift-kinetic only (GK_CO = .false.).
 CHARACTER(len=128),   PUBLIC, PROTECTED :: mat_file = 'none'
 REAL(xp),             PUBLIC, PROTECTED :: collision_kcut = 100.0
 LOGICAL,              PUBLIC, PROTECTED :: cosolver_coll ! check if cosolver matrices are used
@@ -18,11 +20,17 @@ PUBLIC :: compute_Capj
 
 CONTAINS
   SUBROUTINE init_collision
-    USE cosolver_interface, ONLY: load_COSOlver_mat
+    USE cosolver_interface, ONLY: load_COSOlver_mat, build_native_coll_mat
     IMPLICIT NONE
-    ! Load the COSOlver collision operator coefficients
-    IF(cosolver_coll) &
-    CALL load_COSOlver_mat(GK_CO,INTERSPECIES,mat_file,collision_kcut)
+    IF(cosolver_coll) THEN
+      IF(TRIM(mat_file) .EQ. 'none') THEN
+        ! Drift-kinetic matrices built in the code, no file needed
+        CALL build_native_coll_mat(collision_model,INTERSPECIES)
+      ELSE
+        ! Load the COSOlver collision operator coefficients
+        CALL load_COSOlver_mat(GK_CO,INTERSPECIES,mat_file,collision_kcut)
+      ENDIF
+    ENDIF
   END SUBROUTINE init_collision
 
   SUBROUTINE collision_readinputs
@@ -51,6 +59,10 @@ CONTAINS
       CASE ('SG','sugama','Sugama')
         collision_model = 'SG'
         cosolver_coll   = .true.
+      ! improved Sugama (Sugama et al. 2019), built in the code only
+      CASE ('IS','improved_sugama','improved-sugama','ISG')
+        collision_model = 'IS'
+        cosolver_coll   = .true.
       ! Lorentz (Pitch angle)
       CASE ('LR','lorentz','Lorentz','PA','pitch-angle')
         collision_model = 'LR'
@@ -67,6 +79,12 @@ CONTAINS
       CASE DEFAULT
         ERROR STOP '>> ERROR << collision model not recognized!!'
     END SELECT
+    ! The matrices built in the code are drift-kinetic: a gyrokinetic (k_perp
+    ! dependent) operator still needs a COSOlver file.
+    IF(cosolver_coll .AND. (TRIM(mat_file) .EQ. 'none') .AND. GK_CO) &
+      ERROR STOP '>> ERROR << without mat_file, SG/IS/LD/LR are built drift-kinetic: set GK_CO = .false. (or give a COSOlver mat_file)'
+    IF(cosolver_coll .AND. (TRIM(mat_file) .NE. 'none') .AND. (collision_model .EQ. 'IS')) &
+      ERROR STOP '>> ERROR << the improved Sugama operator is built in the code only: set mat_file = none'
 
   END SUBROUTINE collision_readinputs
 
@@ -101,7 +119,7 @@ CONTAINS
           CALL compute_ivanov
         CASE ('DG')
           CALL compute_dougherty
-        CASE ('SG','LR','LD')
+        CASE ('SG','IS','LR','LD')
           CALL compute_cosolver_coll(GK_CO)
         ! collision_readinputs normalises 'none'/'hypcoll'/'dvpar4' to 'NO'
         CASE ('NO')
