@@ -562,7 +562,7 @@ CONTAINS
          total_np, total_nj, total_nky, total_nkx, total_nz, &
          local_np, local_nky, local_nkx, local_nz, &
          ngz_o2, iz_obmp
-    USE time_integration, ONLY: updatetlevel
+    USE time_integration, ONLY: moment_tlevel
     USE prec_const
     USE processing, ONLY: compute_fluid_moments, compute_Napjz_spectrum
     USE model,      ONLY: EM, BPAR
@@ -589,7 +589,7 @@ CONTAINS
       CALL compute_Napjz_spectrum
       IF (CONTAINSp0) THEN
         ! gyrocenter density
-        Na00_    = moments(:,ip0,ij0,:,:,(1+ngz_o2):(local_nz+ngz_o2),updatetlevel)
+        Na00_    = moments(:,ip0,ij0,:,:,(1+ngz_o2):(local_nz+ngz_o2),moment_tlevel)
       ELSE
         Na00_    = 0._xp
       ENDIF
@@ -673,7 +673,7 @@ CONTAINS
                     total_np, total_nj, total_nky, total_nkx, total_nz, &
                     local_np, local_nky, local_nkx, local_nz, &
                     ngz_o2
-    USE time_integration, ONLY: updatetlevel
+    USE time_integration, ONLY: moment_tlevel
     USE prec_const
     USE processing, ONLY: compute_fluid_moments, compute_Napjz_spectrum
     USE model,      ONLY: EM, BPAR
@@ -694,7 +694,7 @@ CONTAINS
       CALL compute_Napjz_spectrum
       IF (CONTAINSp0) THEN
         ! gyrocenter density
-        Na00_    = moments(:,ip0,ij0,:,:,(1+ngz_o2):(local_nz+ngz_o2),updatetlevel)
+        Na00_    = moments(:,ip0,ij0,:,:,(1+ngz_o2):(local_nz+ngz_o2),moment_tlevel)
       ELSE
         Na00_    = 0._xp
       ENDIF
@@ -806,9 +806,8 @@ CONTAINS
       USE futils,           ONLY: attach, putarr!, putarrnd
       USE parallel,         ONLY: gather_pjxyz, num_procs
       USE prec_const,       ONLY: xp
-      USE time_integration, ONLY: ntimelevel
       IMPLICIT NONE
-      COMPLEX(xp), DIMENSION(total_na,local_np+ngp,local_nj+ngj,local_Nky,local_Nkx,local_nz+ngz,ntimelevel), INTENT(IN) :: field
+      COMPLEX(xp), DIMENSION(:,:,:,:,:,:,:), INTENT(IN) :: field
       CHARACTER(*), INTENT(IN) :: text
       COMPLEX(xp), DIMENSION(total_na,local_np,local_nj,local_nky,local_nkx,local_nz) :: field_sub
       COMPLEX(xp), DIMENSION(total_na,total_np,total_nj,total_nky,total_nkx,total_nz) :: field_full

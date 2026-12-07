@@ -18,7 +18,7 @@ CONTAINS
 
   SUBROUTINE poisson
     ! Solve poisson equation to get phi
-    USE time_integration, ONLY: updatetlevel
+    USE time_integration, ONLY: moment_tlevel
     USE array,            ONLY: kernel, inv_poisson_op, inv_poisson_op_fsa
     USE fields,           ONLY: phi, moments
     USE grid,             ONLY: local_na, local_nky, local_nkx, local_nz,ngz,ngz_o2, SOLVE_POISSON,&
@@ -47,7 +47,7 @@ CONTAINS
                 iji = ij+ngj_o2
                 DO ia = 1,local_na
                   rho(iz) = rho(iz) + q(ia)*kernel(ia,iji,iky,ikx,izi,ieven)&
-                              *moments(ia,ip0,iji,iky,ikx,izi,updatetlevel)
+                              *moments(ia,ip0,iji,iky,ikx,izi,moment_tlevel)
                 END DO
               END DO
             END DO
@@ -104,7 +104,7 @@ CONTAINS
     ! SOLVE_POISSON holds and broadcast along p. The adiabatic electron model is
     ! refused with BPAR (model_readinputs); adiabatic ions have no h, hence no
     ! pressure, and sit in the operator only.
-    USE time_integration, ONLY: updatetlevel
+    USE time_integration, ONLY: moment_tlevel
     USE array,            ONLY: kernel, kernel_dB, bp_phi_rho, bp_xcoupl, bp_dB_pp
     USE fields,           ONLY: phi, dBpar, moments
     USE grid,             ONLY: local_na, local_nky, local_nkx, local_nz,ngz,ngz_o2, SOLVE_POISSON,&
@@ -124,7 +124,7 @@ CONTAINS
             DO ij = 1,total_nj
               iji = ij+ngj_o2
               DO ia = 1,local_na
-                Napj  = moments(ia,ip0,iji,iky,ikx,izi,updatetlevel)
+                Napj  = moments(ia,ip0,iji,iky,ikx,izi,moment_tlevel)
                 rho   = rho   +   q(ia)*kernel   (ia,iji,iky,ikx,izi,ieven)*Napj
                 pperp = pperp + tau(ia)*kernel_dB(ia,iji,iky,ikx,izi,ieven)*Napj
               ENDDO
@@ -147,7 +147,7 @@ CONTAINS
 
   SUBROUTINE ampere
     ! Solve ampere equation to get psi
-    USE time_integration, ONLY: updatetlevel
+    USE time_integration, ONLY: moment_tlevel
     USE array,            ONLY: kernel, inv_ampere_op
     USE fields,           ONLY: moments, psi
     USE grid,             ONLY: local_na, local_nky, local_nkx, local_nz,ngz,ngz_o2, SOLVE_AMPERE,&
@@ -171,7 +171,7 @@ CONTAINS
           iji = ij+ngj_o2
             a:DO ia = 1,local_na
             j_a = j_a &
-              +q(ia)*sqrt_tau_o_sigma(ia)*kernel(ia,iji,iky,ikx,izi,iodd)*moments(ia,ip1,iji,iky,ikx,izi,updatetlevel)
+              +q(ia)*sqrt_tau_o_sigma(ia)*kernel(ia,iji,iky,ikx,izi,iodd)*moments(ia,ip1,iji,iky,ikx,izi,moment_tlevel)
             ENDDO a
           ENDDO n
           !!!!!!!!!!!!!!! Inverting the Ampere equation

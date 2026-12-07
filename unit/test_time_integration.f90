@@ -16,7 +16,7 @@ PROGRAM test_time_integration
   USE basic,            ONLY: lu_in
   USE parallel,         ONLY: ppinit
   USE time_integration, ONLY: time_integration_readinputs, numerical_scheme, &
-                              ntimelevel, A_E, b_E, c_E
+                              ntimelevel, A_E, b_E, c_E, updatetlevel, moment_tlevel, set_updatetlevel
   USE test_harness
   IMPLICIT NONE
 
@@ -104,6 +104,15 @@ PROGRAM test_time_integration
     CALL section('order conditions, embedded weights')
     CALL check_order(A_E, b_E(:,2), c_E, want_embedded_order)
   ENDIF
+
+  CALL section('RK stages share only the current moment storage')
+  DO i=1,ntimelevel
+    CALL set_updatetlevel(i)
+    CALL check_int('stage index retained for derivatives', updatetlevel, i)
+    CALL check_int('initial/current moment slot', moment_tlevel, MIN(i,2))
+  ENDDO
+  CALL set_updatetlevel(1)
+  CALL check_int('returns to initial state after the step', moment_tlevel, 1)
 
   CALL finish_suite
 

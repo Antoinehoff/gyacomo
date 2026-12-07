@@ -15,6 +15,10 @@ MODULE time_integration
   character(len=10),PUBLIC,PROTECTED :: numerical_scheme='RK4'
 
 
+  ! Explicit RK needs the initial state and one current stage; derivatives
+  ! retain a separate slot for every stage in moments_rhs.
+  INTEGER, PUBLIC, PROTECTED :: moment_tlevel = 1
+
   PUBLIC :: set_updatetlevel, time_integration_readinputs, time_integration_outputinputs
 
 CONTAINS
@@ -241,6 +245,7 @@ CONTAINS
   subroutine set_updatetlevel(new_updatetlevel)
   integer, intent(in) :: new_updatetlevel
   updatetlevel = new_updatetlevel
+  moment_tlevel = MIN(new_updatetlevel,2)
   end subroutine set_updatetlevel
 
   !> Sets up Butcher coefficients for the Bogacki-Shampine method (orders 3 and 2)

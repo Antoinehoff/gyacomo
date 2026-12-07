@@ -15,8 +15,8 @@ MODULE processing
       ddz_napj, ddzND_Napj, interp_napj,&
       dens, upar, uper, Tpar, Tper, temp
    USE geometry,         ONLY: Jacobian, iInt_Jacobian, hatB, dlnBdz
-   USE time_integration, ONLY: updatetlevel
-   USE calculus,         ONLY: simpson_rule_z, grad_z, grad_z_5D, grad_z2, grad_z4, grad_z4_5D, interp_z
+   USE time_integration, ONLY: moment_tlevel
+   USE calculus,         ONLY: simpson_rule_z, grad_z, grad_z_5D, grad_z2, grad_z4, grad_z4_5D, grad_z2_5D, interp_z
    USE model,            ONLY: EM, beta, BPAR, HDz_h, N_HDz, CONS_DZ
    USE species,          ONLY: tau,q_tau,tau_q,q_o_sqrt_tau_sigma,sqrt_tau_o_sigma
    USE parallel,         ONLY: num_procs_ky, rank_ky, comm_ky
@@ -30,6 +30,7 @@ MODULE processing
    REAL(xp), ALLOCATABLE, DIMENSION(:) :: cdz_inv_sqrtB   ! 1/sqrt(hatB), z ghosts included
    REAL(xp), ALLOCATABLE, DIMENSION(:) :: cdz_sqrtB       ! sqrt(hatB), interior points
    REAL(xp), ALLOCATABLE, DIMENSION(:) :: cdz_half_dlnBdz ! dlnBdz/2,   interior points
+   COMPLEX(xp), ALLOCATABLE, DIMENSION(:,:,:,:,:,:) :: cdz_scaled ! nadiab_moments/sqrt(hatB), collocated fast path
    PUBLIC :: init_process
    PUBLIC :: compute_nadiab_moments, compute_gradients_z, compute_interp_z
    PUBLIC :: compute_density, compute_upar, compute_uperp
@@ -60,12 +61,12 @@ CONTAINS
       INTEGER :: ia,ij
       !non adiab moments
       ! default : same as moments
-      nadiab_moments(:,:,:,:,:,:) = moments(:,:,:,:,:,:,updatetlevel)
+      nadiab_moments(:,:,:,:,:,:) = moments(:,:,:,:,:,:,moment_tlevel)
       ! add phi and psi contribution
       IF (CONTAINSp0) THEN
          DO ij=1,local_nj+ngj
          DO ia = 1,local_na
-            nadiab_moments(ia,ip0,ij,:,:,:) = moments(ia,ip0,ij,:,:,:,updatetlevel) &
+            nadiab_moments(ia,ip0,ij,:,:,:) = moments(ia,ip0,ij,:,:,:,moment_tlevel) &
             +q_tau(ia)*kernel(ia,ij,:,:,:,ieven)*phi(:,:,:)
          ENDDO
          ENDDO
@@ -82,7 +83,7 @@ CONTAINS
       IF (CONTAINSp1 .AND. (beta .GT. 0)) THEN
          DO ij=1,local_nj+ngj
          DO ia = 1,local_na
-            nadiab_moments(ia,ip1,ij,:,:,:) = moments(ia,ip1,ij,:,:,:,updatetlevel) &
+            nadiab_moments(ia,ip1,ij,:,:,:) = moments(ia,ip1,ij,:,:,:,moment_tlevel) &
                -q_o_sqrt_tau_sigma(ia)*kernel(ia,ij,:,:,:,iodd)*psi(:,:,:)
          ENDDO 
          ENDDO
@@ -106,7 +107,7 @@ CONTAINS
    ! (exactly when hatB is periodic along the flux tube). Collocated grid only.
    SUBROUTINE compute_gradients_z
       IMPLICIT NONE
-      INTEGER :: eo, p_int, ia,ip,ij,iky,ikx
+      INTEGER :: eo, p_int, ia,ip,ij,iky,ikx,iz
       COMPLEX(xp), DIMENSION(local_nz+ngz) :: f_in
       COMPLEX(xp), DIMENSION(local_nz)     :: f_out
    IF(CONS_DZ .AND. (.NOT. ALLOCATED(cdz_sqrtB))) THEN
@@ -115,7 +116,31 @@ CONTAINS
       cdz_sqrtB       = SQRT(hatB((1+ngz_o2):(local_nz+ngz_o2),ieven))
       cdz_half_dlnBdz = 0.5_xp*dlnBdz((1+ngz_o2):(local_nz+ngz_o2),ieven)
    ENDIF
-   IF(total_nz .GT. 4) THEN
+   IF(total_nz .GT. 4 .AND. nzgrid == 1) THEN
+      ! Stream through contiguous (species,p,j,ky,kx) planes instead of
+      ! gathering and scattering a strided z column for every moment.
+      ! Same operations, in the same order, as the column loop below.
+      IF (CONS_DZ) THEN
+         IF (.NOT. ALLOCATED(cdz_scaled)) ALLOCATE(cdz_scaled, MOLD=nadiab_moments)
+         DO iz = 1,local_nz+ngz
+            cdz_scaled(:,:,:,:,:,iz) = nadiab_moments(:,:,:,:,:,iz)*cdz_inv_sqrtB(iz)
+         ENDDO
+         CALL grad_z_5D(local_nz,ngz,inv_deltaz,cdz_scaled,ddz_napj)
+         DO iz = 1,local_nz
+            ddz_napj(:,:,:,:,:,iz) = cdz_sqrtB(iz)*ddz_napj(:,:,:,:,:,iz) &
+               + cdz_half_dlnBdz(iz)*nadiab_moments(:,:,:,:,:,iz+ngz_o2)
+         ENDDO
+      ELSE
+         CALL grad_z_5D(local_nz,ngz,inv_deltaz,nadiab_moments,ddz_napj)
+      ENDIF
+      IF (HDz_h) THEN
+         IF (N_HDz == 2) CALL grad_z2_5D(local_nz,ngz,inv_deltaz,nadiab_moments,ddzND_napj)
+         IF (N_HDz == 4) CALL grad_z4_5D(local_nz,ngz,inv_deltaz,nadiab_moments,ddzND_napj)
+      ELSE
+         IF (N_HDz == 2) CALL grad_z2_5D(local_nz,ngz,inv_deltaz,moments(:,:,:,:,:,:,moment_tlevel),ddzND_napj)
+         IF (N_HDz == 4) CALL grad_z4_5D(local_nz,ngz,inv_deltaz,moments(:,:,:,:,:,:,moment_tlevel),ddzND_napj)
+      ENDIF
+   ELSEIF(total_nz .GT. 4) THEN
       DO ikx = 1,local_nkx
       DO iky = 1,local_nky
       DO ij = 1,local_nj+ngj
@@ -142,7 +167,7 @@ CONTAINS
          IF (HDz_h) THEN ! Do we apply diffusion on f or h ?
             f_in = nadiab_moments(ia,ip,ij,iky,ikx,:)
          ELSE
-            f_in = moments(ia,ip,ij,iky,ikx,:,updatetlevel)
+            f_in = moments(ia,ip,ij,iky,ikx,:,moment_tlevel)
          ENDIF
          SELECT CASE(N_HDz) ! order of diffusion
          CASE(2)
@@ -188,8 +213,7 @@ CONTAINS
          ENDDO
          ENDDO
          ENDDO
-      ELSE
-         interp_napj(:,:,:,:,:,1:local_nz) = nadiab_moments(:,:,:,:,:,(1+ngz_o2):(local_nz+ngz_o2))
+      ! For nzgrid=1, memory associates interp_napj with the interior of nadiab_moments.
       ENDIF
    END SUBROUTINE compute_interp_z
 
@@ -215,7 +239,7 @@ CONTAINS
             DO ikx = 1,local_nkx
             DO iky = 1,local_nky
                integrant(iz) = integrant(iz) &
-               +Jacobian(izi,ieven)*moments(ia,ip0,ij0,iky,ikx,izi,updatetlevel)&
+               +Jacobian(izi,ieven)*moments(ia,ip0,ij0,iky,ikx,izi,moment_tlevel)&
                *imagu*kyarray(iky)*CONJG(phi(iky,ikx,izi))
             ENDDO
             ENDDO
@@ -228,7 +252,7 @@ CONTAINS
             DO ikx = 1,local_nkx
             DO iky = 1,local_nky
                integrant(iz) = integrant(iz)&
-                  -Jacobian(izi,iodd)*sqrt_tau_o_sigma(ia)*moments(ia,ip1,ij0,iky,ikx,izi,updatetlevel)&
+                  -Jacobian(izi,iodd)*sqrt_tau_o_sigma(ia)*moments(ia,ip1,ij0,iky,ikx,izi,moment_tlevel)&
                   *imagu*kyarray(iky)*CONJG(psi(iky,ikx,izi))
             ENDDO
             ENDDO
@@ -241,8 +265,8 @@ CONTAINS
             DO ikx = 1,local_nkx
             DO iky = 1,local_nky
                integrant(iz) = integrant(iz) &
-               +Jacobian(izi,ieven)*tau_q(ia)*(moments(ia,ip0,ij0  ,iky,ikx,izi,updatetlevel)&
-                                              -moments(ia,ip0,ij0+1,iky,ikx,izi,updatetlevel))&
+               +Jacobian(izi,ieven)*tau_q(ia)*(moments(ia,ip0,ij0  ,iky,ikx,izi,moment_tlevel)&
+                                              -moments(ia,ip0,ij0+1,iky,ikx,izi,moment_tlevel))&
                *imagu*kyarray(iky)*CONJG(dBpar(iky,ikx,izi))
             ENDDO
             ENDDO
@@ -264,7 +288,7 @@ CONTAINS
             DO in = 1, local_nj
             ini = in + ngj_o2 !interior index for ghosted arrays
                integrant(iz) = integrant(iz)+ &
-                  Jacobian(izi,ieven)*moments(ia,ip0,ini,iky,ikx,izi,updatetlevel)&
+                  Jacobian(izi,ieven)*moments(ia,ip0,ini,iky,ikx,izi,moment_tlevel)&
                   *imagu*kyarray(iky)*kernel(ia,ini,iky,ikx,izi,ieven)*CONJG(phi(iky,ikx,izi))
             ENDDO
             ENDDO
@@ -280,7 +304,7 @@ CONTAINS
             DO in = 1, local_nj
             ini = in + ngj_o2 !interior index for ghosted arrays
                   integrant(iz) = integrant(iz) - &
-                  Jacobian(izi,iodd)*sqrt_tau_o_sigma(ia)*moments(ia,ip1,ini,iky,ikx,izi,updatetlevel)&
+                  Jacobian(izi,iodd)*sqrt_tau_o_sigma(ia)*moments(ia,ip1,ini,iky,ikx,izi,moment_tlevel)&
                   *imagu*kyarray(iky)*kernel(ia,ini,iky,ikx,izi,iodd)*CONJG(psi(iky,ikx,izi))
             ENDDO
             ENDDO
@@ -296,7 +320,7 @@ CONTAINS
             DO in = 1, local_nj
             ini = in + ngj_o2 !interior index for ghosted arrays
                integrant(iz) = integrant(iz) + &
-                  Jacobian(izi,ieven)*tau_q(ia)*moments(ia,ip0,ini,iky,ikx,izi,updatetlevel)&
+                  Jacobian(izi,ieven)*tau_q(ia)*moments(ia,ip0,ini,iky,ikx,izi,moment_tlevel)&
                   *imagu*kyarray(iky)*kernel_dB(ia,ini,iky,ikx,izi,ieven)*CONJG(dBpar(iky,ikx,izi))
             ENDDO
             ENDDO
@@ -357,10 +381,10 @@ CONTAINS
                integrant(iz) = integrant(iz) &
                   -Jacobian(izi,ieven)*tau(ia)*imagu*kyarray(iky)*phi(iky,ikx,izi)&
                   *kernel(ia,ini,iky,ikx,izi,ieven)*CONJG(&
-                              0.5_xp*SQRT2*moments(ia,ip2,ini  ,iky,ikx,izi,updatetlevel)&
-                    +(2._xp*n_xp + 1.5_xp)*moments(ia,ip0,ini  ,iky,ikx,izi,updatetlevel)&
-                             -(n_xp+1._xp)*moments(ia,ip0,ini+1,iky,ikx,izi,updatetlevel)&
-                                     -n_xp*moments(ia,ip0,ini-1,iky,ikx,izi,updatetlevel))
+                              0.5_xp*SQRT2*moments(ia,ip2,ini  ,iky,ikx,izi,moment_tlevel)&
+                    +(2._xp*n_xp + 1.5_xp)*moments(ia,ip0,ini  ,iky,ikx,izi,moment_tlevel)&
+                             -(n_xp+1._xp)*moments(ia,ip0,ini+1,iky,ikx,izi,moment_tlevel)&
+                                     -n_xp*moments(ia,ip0,ini-1,iky,ikx,izi,moment_tlevel))
             ENDDO
             ENDDO
             ENDDO
@@ -381,10 +405,10 @@ CONTAINS
                integrant(iz) = integrant(iz) &
                   -Jacobian(izi,ieven)*tau(ia)*imagu*kyarray(iky)*tau_q(ia)*dBpar(iky,ikx,izi)&
                   *kernel_dB(ia,ini,iky,ikx,izi,ieven)*CONJG(&
-                              0.5_xp*SQRT2*moments(ia,ip2,ini  ,iky,ikx,izi,updatetlevel)&
-                    +(2._xp*n_xp + 1.5_xp)*moments(ia,ip0,ini  ,iky,ikx,izi,updatetlevel)&
-                             -(n_xp+1._xp)*moments(ia,ip0,ini+1,iky,ikx,izi,updatetlevel)&
-                                     -n_xp*moments(ia,ip0,ini-1,iky,ikx,izi,updatetlevel))
+                              0.5_xp*SQRT2*moments(ia,ip2,ini  ,iky,ikx,izi,moment_tlevel)&
+                    +(2._xp*n_xp + 1.5_xp)*moments(ia,ip0,ini  ,iky,ikx,izi,moment_tlevel)&
+                             -(n_xp+1._xp)*moments(ia,ip0,ini+1,iky,ikx,izi,moment_tlevel)&
+                                     -n_xp*moments(ia,ip0,ini-1,iky,ikx,izi,moment_tlevel))
             ENDDO
             ENDDO
             ENDDO
@@ -402,11 +426,11 @@ CONTAINS
                integrant(iz) = integrant(iz) &
                      +Jacobian(izi,iodd)*tau(ia)*sqrt_tau_o_sigma(ia)*imagu*kyarray(iky)*CONJG(psi(iky,ikx,izi))&
                   *kernel(ia,ini,iky,ikx,izi,iodd)*(&
-                   0.5_xp*SQRT2*SQRT3*moments(ia,ip3,ini  ,iky,ikx,izi,updatetlevel)&
-                              +1.5_xp*moments(ia,ip1,ini  ,iky,ikx,izi,updatetlevel)&
-                  +(2._xp*n_xp+1._xp)*moments(ia,ip1,ini  ,iky,ikx,izi,updatetlevel)&
-                        -(n_xp+1._xp)*moments(ia,ip1,ini+1,iky,ikx,izi,updatetlevel)&
-                                -n_xp*moments(ia,ip1,ini-1,iky,ikx,izi,updatetlevel))
+                   0.5_xp*SQRT2*SQRT3*moments(ia,ip3,ini  ,iky,ikx,izi,moment_tlevel)&
+                              +1.5_xp*moments(ia,ip1,ini  ,iky,ikx,izi,moment_tlevel)&
+                  +(2._xp*n_xp+1._xp)*moments(ia,ip1,ini  ,iky,ikx,izi,moment_tlevel)&
+                        -(n_xp+1._xp)*moments(ia,ip1,ini+1,iky,ikx,izi,moment_tlevel)&
+                                -n_xp*moments(ia,ip1,ini-1,iky,ikx,izi,moment_tlevel))
             ENDDO
             ENDDO
             ENDDO
@@ -444,7 +468,7 @@ CONTAINS
    SUBROUTINE compute_Napjz_spectrum
       USE fields, ONLY : moments
       USE array,  ONLY : Napjz
-      USE time_integration, ONLY : updatetlevel
+      USE time_integration, ONLY : moment_tlevel
       IMPLICIT NONE
       REAL(xp), DIMENSION(local_np,local_nj,local_nz) :: local_sum, global_sum, buffer
       INTEGER  :: i_, root, count, ia, ip, ij, iky, ikx, iz
@@ -459,8 +483,8 @@ CONTAINS
          DO ij  = 1,local_nj
          DO ip  = 1,local_np
             local_sum(ip,ij,iz)  = local_sum(ip,ij,iz)  + &
-               REAL(moments(ia,ip+ngp_o2,ij+ngj_o2,iky,ikx,iz+ngz_o2,updatetlevel) &
-               * CONJG(moments(ia,ip+ngp_o2,ij+ngj_o2,iky,ikx,iz+ngz_o2,updatetlevel)),xp)
+               REAL(moments(ia,ip+ngp_o2,ij+ngj_o2,iky,ikx,iz+ngz_o2,moment_tlevel) &
+               * CONJG(moments(ia,ip+ngp_o2,ij+ngj_o2,iky,ikx,iz+ngz_o2,moment_tlevel)),xp)
          ENDDO
          ENDDO
          ENDDO
@@ -504,7 +528,7 @@ CONTAINS
    DO ikx = 1,local_nkx
       dens_ = 0._xp
       DO ij = 1, local_nj
-         dens_ = dens_ + kernel(ia,ij+ngj_o2,iky,ikx,iz+ngz_o2,ieven) * moments(ia,ip0,ij+ngj_o2,iky,ikx,iz+ngz_o2,updatetlevel)
+         dens_ = dens_ + kernel(ia,ij+ngj_o2,iky,ikx,iz+ngz_o2,ieven) * moments(ia,ip0,ij+ngj_o2,iky,ikx,iz+ngz_o2,moment_tlevel)
       ENDDO
       dens(ia,iky,ikx,iz) = dens_
    ENDDO
@@ -527,8 +551,8 @@ CONTAINS
       uperp_ = 0._xp
       DO ij = 1, local_nj
          uperp_ = uperp_ + kernel(ia,ij+ngj_o2,iky,ikx,iz+ngz_o2,ieven) *&
-            0.5_xp*(moments(ia,ip0,ij+ngj_o2,iky,ikx,iz+ngz_o2,updatetlevel)&
-                     -moments(ia,ip0,ij-1+ngj_o2,iky,ikx,iz+ngz_o2,updatetlevel))
+            0.5_xp*(moments(ia,ip0,ij+ngj_o2,iky,ikx,iz+ngz_o2,moment_tlevel)&
+                     -moments(ia,ip0,ij-1+ngj_o2,iky,ikx,iz+ngz_o2,moment_tlevel))
       ENDDO
       uper(ia,iky,ikx,iz) = uperp_
       ENDDO
@@ -550,7 +574,7 @@ CONTAINS
       DO ikx = 1,local_nkx
          upar_ = 0._xp
          DO ij = 1, local_nj
-            upar_ = upar_ + kernel(ia,ij+ngj_o2,iky,ikx,iz+ngz_o2,iodd)*moments(ia,ip1,ij+ngj_o2,iky,ikx,iz+ngz_o2,updatetlevel)
+            upar_ = upar_ + kernel(ia,ij+ngj_o2,iky,ikx,iz+ngz_o2,iodd)*moments(ia,ip1,ij+ngj_o2,iky,ikx,iz+ngz_o2,moment_tlevel)
          ENDDO
          upar(ia,iky,ikx,iz) = upar_
       ENDDO
@@ -562,7 +586,7 @@ CONTAINS
 
 ! Compute the 2D particle temperature for electron and ions (sum over Laguerre)
    SUBROUTINE compute_tperp
-      USE time_integration, ONLY : updatetlevel
+      USE time_integration, ONLY : moment_tlevel
       IMPLICIT NONE
       REAL(xp)    :: j_xp
       COMPLEX(xp) :: Tperp_
@@ -577,9 +601,9 @@ CONTAINS
       DO ij = 1, local_nj
          j_xp = jarray(ij+ngj_o2)
          Tperp_ = Tperp_ + kernel(ia,ij+ngj_o2,iky,ikx,iz+ngz_o2,ieven)*&
-            ((2_xp*j_xp+1)*moments(ia,ip0,ij  +ngj_o2,iky,ikx,iz+ngz_o2,updatetlevel)&
-                     -j_xp*moments(ia,ip0,ij-1+ngj_o2,iky,ikx,iz+ngz_o2,updatetlevel)&
-                  -(j_xp+1)*moments(ia,ip0,ij+1+ngj_o2,iky,ikx,iz+ngz_o2,updatetlevel))
+            ((2_xp*j_xp+1)*moments(ia,ip0,ij  +ngj_o2,iky,ikx,iz+ngz_o2,moment_tlevel)&
+                     -j_xp*moments(ia,ip0,ij-1+ngj_o2,iky,ikx,iz+ngz_o2,moment_tlevel)&
+                  -(j_xp+1)*moments(ia,ip0,ij+1+ngj_o2,iky,ikx,iz+ngz_o2,moment_tlevel))
       ENDDO
       Tper(ia,iky,ikx,iz) = Tperp_
       ENDDO
@@ -591,7 +615,7 @@ CONTAINS
 
 ! Compute the 2D particle temperature for electron and ions (sum over Laguerre)
    SUBROUTINE compute_Tpar
-      USE time_integration, ONLY : updatetlevel
+      USE time_integration, ONLY : moment_tlevel
       IMPLICIT NONE
       REAL(xp)    :: j_xp
       COMPLEX(xp) :: Tpar_
@@ -606,8 +630,8 @@ CONTAINS
       DO ij = 1, local_nj
          j_xp = REAL(ij-1,xp)
          Tpar_  = Tpar_ + kernel(ia,ij+ngj_o2,iky,ikx,iz+ngz_o2,ieven)*&
-            (SQRT2 * moments(ia,ip2,ij+ngj_o2,iky,ikx,iz+ngz_o2,updatetlevel) &
-                     + moments(ia,ip0,ij+ngj_o2,iky,ikx,iz+ngz_o2,updatetlevel))
+            (SQRT2 * moments(ia,ip2,ij+ngj_o2,iky,ikx,iz+ngz_o2,moment_tlevel) &
+                     + moments(ia,ip0,ij+ngj_o2,iky,ikx,iz+ngz_o2,moment_tlevel))
       ENDDO
       Tpar(ia,iky,ikx,iz) = Tpar_
       ENDDO

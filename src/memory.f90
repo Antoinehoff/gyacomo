@@ -12,11 +12,16 @@ SUBROUTINE memory
   IMPLICIT NONE
   !==================== Ghosted arrays ====================
   ! 5D+ arrays
-  CALL allocate_array(        moments, 1,local_na, 1,local_np+ngp, 1,local_nj+ngj, 1,local_nky, 1,local_nkx, 1,local_nz+ngz, 1,ntimelevel )
+  CALL allocate_array(        moments, 1,local_na, 1,local_np+ngp, 1,local_nj+ngj, 1,local_nky, 1,local_nkx, 1,local_nz+ngz, 1,MIN(ntimelevel,2) )
   CALL allocate_array( nadiab_moments, 1,local_na, 1,local_np+ngp, 1,local_nj+ngj, 1,local_nky, 1,local_nkx, 1,local_nz+ngz)
   CALL allocate_array(       ddz_napj, 1,local_na, 1,local_np+ngp, 1,local_nj+ngj, 1,local_nky, 1,local_nkx, 1,local_nz)
   CALL allocate_array(     ddzND_napj, 1,local_na, 1,local_np+ngp, 1,local_nj+ngj, 1,local_nky, 1,local_nkx, 1,local_nz)
-  CALL allocate_array(    interp_napj, 1,local_na, 1,local_np+ngp, 1,local_nj+ngj, 1,local_nky, 1,local_nkx, 1,local_nz)
+  IF (nzgrid == 1) THEN
+    interp_napj => nadiab_moments(:,:,:,:,:,(1+ngz/2):(local_nz+ngz/2))
+  ELSE
+    ALLOCATE(interp_napj(local_na,local_np+ngp,local_nj+ngj,local_nky,local_nkx,local_nz))
+    interp_napj = 0._xp
+  ENDIF
   
   ! 4D+ arrays
   CALL allocate_array(     Kernel, 1,local_na, 1,local_nj+ngj, 1,local_nky, 1,local_nkx, 1,local_nz+ngz, 1,nzgrid)

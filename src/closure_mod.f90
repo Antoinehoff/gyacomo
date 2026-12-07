@@ -248,7 +248,7 @@ SUBROUTINE apply_closure_model
   USE prec_const, ONLY: xp
   USE grid,       ONLY: local_nj,ngj,local_np,ngp,local_na,deltap,ngj_o2,ngp_o2
   USE fields,     ONLY: moments
-  USE time_integration, ONLY: updatetlevel
+  USE time_integration, ONLY: moment_tlevel
   USE CLA, ONLY: c_Pp1, c_Pp2, c_Jp1
   USE parallel, ONLY: num_procs_p
   IMPLICIT NONE
@@ -258,7 +258,7 @@ SUBROUTINE apply_closure_model
     DO ip = 1,local_np+ngp
       DO ia = 1,local_na
         IF(.NOT. evolve_mom(ip,ij))&
-          moments(ia,ip,ij,:,:,:,updatetlevel) = 0._xp
+          moments(ia,ip,ij,:,:,:,moment_tlevel) = 0._xp
       ENDDO
     ENDDO
   ENDDO
@@ -276,43 +276,43 @@ SUBROUTINE apply_closure_model
           !! P+1 truncation : NaP+1,j = sum_{q=0}^P c^{P+1}_q Nqj
           DO ij = 1, local_nj
             iji = ij + ngj_o2
-            moments(ia,ipmax+1,iji,:,:,:,updatetlevel) = 0._xp
+            moments(ia,ipmax+1,iji,:,:,:,moment_tlevel) = 0._xp
             DO iq = 1, local_np
               iqi = iq + ngp_o2
-              moments(ia,ipmax+1,iji,:,:,:,updatetlevel) = moments(ia,ipmax+1,iji,:,:,:,updatetlevel) &
-                + c_Pp1(iq) * moments(ia,iqi,iji,:,:,:,updatetlevel)
+              moments(ia,ipmax+1,iji,:,:,:,moment_tlevel) = moments(ia,ipmax+1,iji,:,:,:,moment_tlevel) &
+                + c_Pp1(iq) * moments(ia,iqi,iji,:,:,:,moment_tlevel)
             ENDDO
           ENDDO
           !! P+2 truncation : NaP+2,j = sum_{q=0}^P c^{P+2}_q Nqj
           DO ij = 1, local_nj
             iji = ij + ngj_o2
-            moments(ia,ipmax+2,iji,:,:,:,updatetlevel) = 0._xp
+            moments(ia,ipmax+2,iji,:,:,:,moment_tlevel) = 0._xp
             DO iq = 1, local_np
               iqi = iq + ngp_o2
-              moments(ia,ipmax+2,iji,:,:,:,updatetlevel) = moments(ia,ipmax+2,iji,:,:,:,updatetlevel) &
-                + c_Pp2(iq) * moments(ia,iqi,iji,:,:,:,updatetlevel)
+              moments(ia,ipmax+2,iji,:,:,:,moment_tlevel) = moments(ia,ipmax+2,iji,:,:,:,moment_tlevel) &
+                + c_Pp2(iq) * moments(ia,iqi,iji,:,:,:,moment_tlevel)
             ENDDO
           ENDDO
         ELSE
           !! P+2 truncation only : NaP+2,j = sum_{q=0}^P c^{P+2}_q Nqj
           DO ij = 1, local_nj
             iji = ij + ngj_o2
-            moments(ia,ipmax+1,iji,:,:,:,updatetlevel) = 0._xp
+            moments(ia,ipmax+1,iji,:,:,:,moment_tlevel) = 0._xp
             DO iq = 1, local_np
               iqi = iq + ngp_o2
-              moments(ia,ipmax+1,iji,:,:,:,updatetlevel) = moments(ia,ipmax+1,iji,:,:,:,updatetlevel) &
-                + c_Pp2(2*(iq-1)+1) * moments(ia,iqi,iji,:,:,:,updatetlevel)
+              moments(ia,ipmax+1,iji,:,:,:,moment_tlevel) = moments(ia,ipmax+1,iji,:,:,:,moment_tlevel) &
+                + c_Pp2(2*(iq-1)+1) * moments(ia,iqi,iji,:,:,:,moment_tlevel)
             ENDDO
           ENDDO
         ENDIF
         !! J+1 truncation : Nap,J+1 = sum_{k=0}^J c^{J+1}_k Npk
         DO ip = 1, local_np
           ipi = ip + ngp_o2
-          moments(ia,ipi,ijmax+1,:,:,:,updatetlevel) = 0._xp
+          moments(ia,ipi,ijmax+1,:,:,:,moment_tlevel) = 0._xp
           DO ik = 1, local_nj
             iki = ik + ngj_o2
-            moments(ia,iki,ijmax+1,:,:,:,updatetlevel) = moments(ia,iki,ijmax+1,:,:,:,updatetlevel) &
-              + c_Jp1(ik) * moments(ia,ipi,iki,:,:,:,updatetlevel)
+            moments(ia,iki,ijmax+1,:,:,:,moment_tlevel) = moments(ia,iki,ijmax+1,:,:,:,moment_tlevel) &
+              + c_Jp1(ik) * moments(ia,ipi,iki,:,:,:,moment_tlevel)
           ENDDO
         ENDDO
       ENDDO
@@ -554,7 +554,7 @@ SUBROUTINE apply_landau_fluid_closure
   USE species,    ONLY: tau, q, Ptot, q_tau, q_o_sqrt_tau_sigma
   USE model,      ONLY: beta, BPAR, k_cB, k_gB
   USE geometry,   ONLY: Ckxky
-  USE time_integration, ONLY: updatetlevel
+  USE time_integration, ONLY: moment_tlevel
   IMPLICIT NONE
   INTEGER :: ia, ip, ij, iky, ikx, iz, izi, ipmax, ijmax, m, ipsrc, p_int
   REAL(xp)    :: wd, sg
@@ -571,7 +571,7 @@ SUBROUTINE apply_landau_fluid_closure
         DO iky = 1,local_nky
           DO iz = 1,local_nz
             DO ikx = 1,local_nkx
-              moments(ia,lf_ipg1,ij,iky,ikx,iz+ngz_o2,updatetlevel) = 0._xp
+              moments(ia,lf_ipg1,ij,iky,ikx,iz+ngz_o2,moment_tlevel) = 0._xp
             ENDDO
           ENDDO
           DO m = 0,lf_qpar-1
@@ -586,15 +586,15 @@ SUBROUTINE apply_landau_fluid_closure
               CALL lf_sign_kpar(iky, lf_src, lf_hilb)
               DO iz = 1,local_nz
                 DO ikx = 1,local_nkx
-                  moments(ia,lf_ipg1,ij,iky,ikx,iz+ngz_o2,updatetlevel) = &
-                  moments(ia,lf_ipg1,ij,iky,ikx,iz+ngz_o2,updatetlevel) + cm*lf_hilb(ikx,iz)
+                  moments(ia,lf_ipg1,ij,iky,ikx,iz+ngz_o2,moment_tlevel) = &
+                  moments(ia,lf_ipg1,ij,iky,ikx,iz+ngz_o2,moment_tlevel) + cm*lf_hilb(ikx,iz)
                 ENDDO
               ENDDO
             ELSE                      ! c_m n_{P-m}
               DO iz = 1,local_nz
                 DO ikx = 1,local_nkx
-                  moments(ia,lf_ipg1,ij,iky,ikx,iz+ngz_o2,updatetlevel) = &
-                  moments(ia,lf_ipg1,ij,iky,ikx,iz+ngz_o2,updatetlevel) &
+                  moments(ia,lf_ipg1,ij,iky,ikx,iz+ngz_o2,moment_tlevel) = &
+                  moments(ia,lf_ipg1,ij,iky,ikx,iz+ngz_o2,moment_tlevel) &
                   + cm*nadiab_moments(ia,ipsrc,ij,iky,ikx,iz+ngz_o2)
                 ENDDO
               ENDDO
@@ -624,7 +624,7 @@ SUBROUTINE apply_landau_fluid_closure
                 ENDIF
                 acc = acc + cm*nadiab_moments(ia,ipsrc,ij,iky,ikx,izi)
               ENDDO
-              moments(ia,lf_ipg2,ij,iky,ikx,izi,updatetlevel) = acc
+              moments(ia,lf_ipg2,ij,iky,ikx,izi,moment_tlevel) = acc
             ENDDO
           ENDDO
         ENDDO
@@ -687,7 +687,7 @@ SUBROUTINE apply_landau_fluid_closure
               ELSEIF ((p_int .EQ. 1) .AND. (beta .GT. 0._xp)) THEN
                 fieldpart = -q_o_sqrt_tau_sigma(ia)*kernel(ia,lf_ijg1,iky,ikx,izi,iodd)*psi(iky,ikx,izi)
               ENDIF
-              moments(ia,ip,lf_ijg1,iky,ikx,izi,updatetlevel) = acc - fieldpart
+              moments(ia,ip,lf_ijg1,iky,ikx,izi,moment_tlevel) = acc - fieldpart
             ENDDO
           ENDDO
         ENDDO

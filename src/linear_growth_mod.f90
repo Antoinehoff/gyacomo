@@ -282,7 +282,6 @@ CONTAINS
     USE basic,  ONLY: speak, str
     USE fields, ONLY: moments, phi, psi, dBpar
     USE grid,   ONLY: local_nky, local_nkx, local_nz, ngz, ngz_o2
-    USE time_integration, ONLY: ntimelevel
     USE mpi
     IMPLICIT NONE
     REAL(xp) :: amp_loc, amp, factor
@@ -312,7 +311,7 @@ CONTAINS
     ! Every time level, not just the one carrying the state between steps: the
     ! Runge-Kutta stages are all read from within a step and leaving them at the
     ! old scale would mix two normalisations.
-    moments(:,:,:,:,:,:,1:ntimelevel) = factor*moments(:,:,:,:,:,:,1:ntimelevel)
+    moments = factor*moments
     phi = factor*phi
     psi = factor*psi
     dBpar = factor*dBpar

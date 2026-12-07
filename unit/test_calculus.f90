@@ -11,7 +11,7 @@ PROGRAM test_calculus
   !
   ! and the half cell shift of the staggered (odd <-> even) variants.
   USE prec_const, ONLY: xp, PI, imagu
-  USE calculus,   ONLY: grad_z, grad_z2, grad_z4, grad_z_5D, grad_z4_5D, interp_z
+  USE calculus,   ONLY: grad_z, grad_z2, grad_z4, grad_z_5D, grad_z4_5D, grad_z2_5D, interp_z
   USE test_harness
   IMPLICIT NONE
 
@@ -118,6 +118,9 @@ PROGRAM test_calculus
   CALL grad_z(0, NZ, NGZ, invdz, f, g)
   CALL grad_z_5D(NZ, NGZ, invdz, f5, g5)
   CALL check_cmpx_arr('grad_z_5D vs grad_z', g5(1,1,1,1,1,:), g, tol_of(1._xp))
+  CALL grad_z2(NZ, NGZ, invdz, f, g)
+  CALL grad_z2_5D(NZ, NGZ, invdz, f5, g5)
+  CALL check_cmpx_arr('grad_z2_5D vs grad_z2', g5(1,1,1,1,1,:), g, tol_of(1._xp))
   CALL grad_z4(NZ, NGZ, invdz, f, g)
   CALL grad_z4_5D(NZ, NGZ, invdz, f5, g5)
   CALL check_cmpx_arr('grad_z4_5D vs grad_z4', g5(1,1,1,1,1,:), g, tol_of(1._xp))

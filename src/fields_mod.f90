@@ -3,7 +3,7 @@ MODULE fields
   use prec_const
   implicit none
 !------------------MOMENTS Napj------------------
-  ! Hermite-Moments: N_a^pj ! dimensions correspond to: species (a), p, j, kx, ky, z, updatetlevel.
+  ! Hermite-Moments: N_a^pj ! dimensions correspond to: species (a), p, j, kx, ky, z, moment_tlevel (initial state / current RK stage).
   COMPLEX(xp), DIMENSION(:,:,:,:,:,:,:), ALLOCATABLE :: moments
 !------------------ELECTROSTATIC POTENTIAL------------------
 
