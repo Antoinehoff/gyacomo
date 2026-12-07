@@ -23,7 +23,7 @@ CONTAINS
     INTEGER     :: ia, iz, iky,  ikx, ip ,ij, eo ! counters
     INTEGER     :: izi,ipi,iji ! interior points counters
     INTEGER     :: p_int, j_int ! loops indices and polynom. degrees
-    REAL(xp)    :: kx, ky, kperp2
+    REAL(xp)    :: kx, ky, kperp2, diffusion_x, diffusion_y
     COMPLEX(xp) :: Tnapj, Tnapp2j, Tnapm2j, Tnapjp1, Tnapjm1 ! Terms from b x gradB and drives
     COMPLEX(xp) :: Tnapp1j, Tnapm1j, Tnapp1jm1, Tnapm1jm1 ! Terms from mirror force with non adiab moments_
     COMPLEX(xp) :: Ldamp, Fmir
@@ -38,6 +38,9 @@ CONTAINS
         y:DO iky = 1,local_nky
           kx       = kxarray(iky,ikx)                 ! radial wavevector
           ky       = kyarray(iky)                     ! binormal wavevector
+          ! These factors are independent of species and velocity moments.
+          diffusion_x = mu_x*diff_kx_coeff*kx**N_HD
+          diffusion_y = mu_y*diff_ky_coeff*ky**N_HD
           i_kx     = imagu * kx                       ! radial derivative
           i_ky     = imagu * ky                       ! binormal derivative
           phikykxz = phi(iky,ikx,izi)
@@ -54,7 +57,7 @@ CONTAINS
               kperp2= kp2array(iky,ikx,izi,eo)
               ! Species loop
               a:DO ia = 1,local_na
-                Napj = moments(ia,ipi,iji,iky,ikx,izi,updatetlevel)
+                Napj = moments(ia,ipi,iji,iky,ikx,izi,moment_tlevel)
                 RHS = 0._xp
                 IF(evolve_mom(ipi,iji)) THEN ! for the closure scheme
                   !! Compute moments_ mixing terms
@@ -111,7 +114,7 @@ CONTAINS
                     DdB = 0._xp
                   ENDIF
                   !! Vector potential term
-                  IF ( (p_int  .LE. 3) .AND. (p_int  .GE. 1) ) THEN ! Kronecker p1 or p3
+                  IF ( EM .AND. (p_int  .LE. 3) .AND. (p_int  .GE. 1) ) THEN ! Kronecker p1 or p3
                     Dpsi =-i_ky*( xpsij  (ia,ip,ij)*kernel(ia,iji  ,iky,ikx,izi,eo) &
                                 +xpsijp1(ia,ip,ij)*kernel(ia,iji+1,iky,ikx,izi,eo) &
                                 +xpsijm1(ia,ip,ij)*kernel(ia,iji-1,iky,ikx,izi,eo))*psikykxz
@@ -133,8 +136,8 @@ CONTAINS
                       ! Parallel drive term (should be negligible, to test)
                       ! !! -Gamma_phipar(iz,eo)*Tphi*ddz_phi(iky,ikx,iz) &
                       ! Numerical perpendicular hyperdiffusion
-                      -mu_x*diff_kx_coeff*kx**N_HD*Napj &
-                      -mu_y*diff_ky_coeff*ky**N_HD*Napj &
+                      -diffusion_x*Napj &
+                      -diffusion_y*Napj &
                       ! ! ! Numerical parallel hyperdiffusion "mu_z*ddz**4"  see Pueschel 2010 (eq 25)
                       -mu_z*diff_dz_coeff*ddzND_Napj(ia,ipi,iji,iky,ikx,iz)
                   !! Velocity space dissipation (should be implemented somewhere else)
@@ -149,7 +152,7 @@ CONTAINS
                     IF(p_int  .GE. 4) &
                     ! Numerical parallel velocity hyperdiffusion "+ dvpar4 g_a" see Pueschel 2010 (eq 33)
                     ! (not used often so not parallelized)
-                    RHS = RHS + mu_p*dv4_Hp_coeff(p_int)*moments(ia,ipi-4,iji,iky,ikx,izi,updatetlevel)
+                    RHS = RHS + mu_p*dv4_Hp_coeff(p_int)*moments(ia,ipi-4,iji,iky,ikx,izi,moment_tlevel)
                     ! + dummy Laguerre diff
                     IF (j_int .GE. 2)  &
                       RHS = RHS - mu_j*diff_j_coeff*j_int**6*Napj

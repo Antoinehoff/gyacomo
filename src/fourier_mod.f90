@@ -17,7 +17,7 @@ MODULE fourier
 
     !! Module accessible routines
     PUBLIC :: init_grid_distr_and_plans, poisson_bracket_and_sum, finalize_plans, apply_inv_ExB_NL_factor
-    PUBLIC :: grad_xy_max
+    PUBLIC :: grad_xy_max, prepare_bracket_potential, poisson_bracket_cached
 
     !! Module variables
     !! 2D fft specific variables (C interface)
@@ -425,6 +425,84 @@ END SUBROUTINE fft1D_plans
             ENDDO
         ENDDO
     END SUBROUTINE grad_xy_max
+
+    ! Transform a potential once, then reuse its gradients for every (p,j)
+    ! sharing this (species,n,z,parity). Always execute on the aligned FFTW
+    ! work buffers: MPI plans may require more storage than the visible slab.
+    SUBROUTINE prepare_bracket_potential(ky_array,kx_array,AA_y,AA_x,F_, &
+                                         shear_correction,shear_factor,dxF,dyF)
+        REAL(xp), INTENT(IN) :: ky_array(:), kx_array(:,:), AA_y(:), AA_x(:)
+        COMPLEX(xp), INTENT(IN) :: F_(:,:), shear_factor(:,:)
+        LOGICAL, INTENT(IN) :: shear_correction
+        REAL(xp), INTENT(OUT) :: dxF(:,:), dyF(:,:)
+        INTEGER :: ikx, iky, direction
+        DO direction=1,2
+            DO iky=1,SIZE(F_,1)
+                DO ikx=1,SIZE(F_,2)
+                    IF(direction == 1) THEN
+                        cmpx_data_f(ikx,iky) = imagu*kx_array(iky,ikx)*F_(iky,ikx)
+                    ELSE
+                        cmpx_data_f(ikx,iky) = imagu*ky_array(iky)*F_(iky,ikx)
+                    ENDIF
+                ENDDO
+            ENDDO
+            IF(shear_correction) CALL apply_ExB_NL_factor(cmpx_data_f,shear_factor)
+            DO iky=1,SIZE(F_,1)
+                DO ikx=1,SIZE(F_,2)
+                    cmpx_data_f(ikx,iky) = cmpx_data_f(ikx,iky)*AA_y(iky)*AA_x(ikx)
+                ENDDO
+            ENDDO
+#ifdef SINGLE_PRECISION
+            CALL fftwf_mpi_execute_dft_c2r(planb,cmpx_data_f,real_data_f)
+#else
+            CALL fftw_mpi_execute_dft_c2r(planb,cmpx_data_f,real_data_f)
+#endif
+            IF(direction == 1) THEN
+                dxF = real_data_f(1:NY_,:)
+            ELSE
+                dyF = real_data_f(1:NY_,:)
+            ENDIF
+        ENDDO
+    END SUBROUTINE prepare_bracket_potential
+
+    SUBROUTINE poisson_bracket_cached(ky_array,kx_array,inv_Ny,inv_Nx,AA_y,AA_x, &
+                                      G_,shear_correction,shear_factor,dxF,dyF,sum_real_)
+        REAL(xp), INTENT(IN) :: ky_array(:), kx_array(:,:), inv_Ny, inv_Nx, AA_y(:), AA_x(:)
+        COMPLEX(xp), INTENT(IN) :: G_(:,:), shear_factor(:,:)
+        LOGICAL, INTENT(IN) :: shear_correction
+        REAL(xp), INTENT(IN) :: dxF(:,:), dyF(:,:)
+        REAL(xp), INTENT(INOUT) :: sum_real_(:,:)
+        INTEGER :: ikx, iky, direction
+        DO direction=1,2
+            DO iky=1,SIZE(G_,1)
+                DO ikx=1,SIZE(G_,2)
+                    IF(direction == 1) THEN
+                        cmpx_data_g(ikx,iky) = imagu*ky_array(iky)*G_(iky,ikx)
+                    ELSE
+                        cmpx_data_g(ikx,iky) = imagu*kx_array(iky,ikx)*G_(iky,ikx)
+                    ENDIF
+                ENDDO
+            ENDDO
+            IF(shear_correction) CALL apply_ExB_NL_factor(cmpx_data_g,shear_factor)
+            DO iky=1,SIZE(G_,1)
+                DO ikx=1,SIZE(G_,2)
+                    cmpx_data_g(ikx,iky) = cmpx_data_g(ikx,iky)*AA_y(iky)*AA_x(ikx)
+                ENDDO
+            ENDDO
+#ifdef SINGLE_PRECISION
+            CALL fftwf_mpi_execute_dft_c2r(planb,cmpx_data_g,real_data_g)
+#else
+            CALL fftw_mpi_execute_dft_c2r(planb,cmpx_data_g,real_data_g)
+#endif
+            ! Keep the two accumulations and normalization order of the
+            ! reference bracket; FFTW padding is not physical data.
+            IF(direction == 1) THEN
+                sum_real_(1:NY_,:) = sum_real_(1:NY_,:) + dxF*real_data_g(1:NY_,:)*inv_Ny*inv_Nx
+            ELSE
+                sum_real_(1:NY_,:) = sum_real_(1:NY_,:) - dyF*real_data_g(1:NY_,:)*inv_Ny*inv_Nx
+            ENDIF
+        ENDDO
+    END SUBROUTINE poisson_bracket_cached
     !******************************************************************************!
     !******************************************************************************!
 

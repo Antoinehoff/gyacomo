@@ -51,7 +51,7 @@ END SUBROUTINE update_ghosts_EM
 
 !Communicate p+1, p+2 moments to left neighboor and p-1, p-2 moments to right one
 SUBROUTINE update_ghosts_p_mom
-  USE time_integration, ONLY: updatetlevel
+  USE time_integration, ONLY: moment_tlevel
   USE fields,   ONLY: moments
   USE parallel, ONLY: nbr_R,nbr_L,comm0, exchange_ghosts_1D
   USE grid,     ONLY: local_na,local_np,local_nj,local_nky,local_nkx,local_nz,&
@@ -66,12 +66,12 @@ SUBROUTINE update_ghosts_p_mom
 #if 0
   count = (ngp_o2)*local_na*(local_nj+ngj)*local_nky*local_nkx*(local_nz+ngz) ! Number of elements to send
   !!!!!! Send to the right, receive from the left
-  CALL mpi_sendrecv(moments(:,(last-(ngp_o2-1)):(last),:,:,:,:,updatetlevel), count, mpi_xp_c, nbr_R, 14, &
-                    moments(:,(first-ngp_o2):(first-1),:,:,:,:,updatetlevel), count, mpi_xp_c, nbr_L, 14, &
+  CALL mpi_sendrecv(moments(:,(last-(ngp_o2-1)):(last),:,:,:,:,moment_tlevel), count, mpi_xp_c, nbr_R, 14, &
+                    moments(:,(first-ngp_o2):(first-1),:,:,:,:,moment_tlevel), count, mpi_xp_c, nbr_L, 14, &
                     comm0, status, ierr)
   !!!!!!! Send to the left, receive from the right
-  CALL mpi_sendrecv(moments(:,(first):(first+(ngp_o2-1)),:,:,:,:,updatetlevel), count, mpi_xp_c, nbr_L, 16, &
-                    moments(:,(last+1):(last+ngp_o2)    ,:,:,:,:,updatetlevel), count, mpi_xp_c, nbr_R, 16, &
+  CALL mpi_sendrecv(moments(:,(first):(first+(ngp_o2-1)),:,:,:,:,moment_tlevel), count, mpi_xp_c, nbr_L, 16, &
+                    moments(:,(last+1):(last+ngp_o2)    ,:,:,:,:,moment_tlevel), count, mpi_xp_c, nbr_R, 16, &
                     comm0, status, ierr)
 #else
   !! Alternative version (explicit copy here, EXPERIMENTAL)
@@ -84,21 +84,21 @@ SUBROUTINE update_ghosts_p_mom
   !! there, as the serial run does.
   count = local_na*(local_nj+ngj)*local_nky*local_nkx*(local_nz+ngz) ! Number of elements to send
   DO ig=1,ngp_o2
-    buff_jxyz_out = moments(:,last-(ig-1),:,:,:,:,updatetlevel)
+    buff_jxyz_out = moments(:,last-(ig-1),:,:,:,:,moment_tlevel)
     CALL mpi_sendrecv(buff_jxyz_out,count,mpi_xp_c,nbr_R,14+ig, & ! Send to Right the last
                       buff_jxyz_in ,count,mpi_xp_c,nbr_L,14+ig, & ! Recieve from Left the first-1
                       comm0, status, ierr)
     IF (nbr_L .NE. MPI_PROC_NULL) &
-      moments(:,first-ig,:,:,:,:,updatetlevel) = buff_jxyz_in
+      moments(:,first-ig,:,:,:,:,moment_tlevel) = buff_jxyz_in
   ENDDO
   ! !!!!!!! Send to the left, receive from the right
   DO ig=1,ngp_o2
-    buff_jxyz_out = moments(:,first+(ig-1),:,:,:,:,updatetlevel)
+    buff_jxyz_out = moments(:,first+(ig-1),:,:,:,:,moment_tlevel)
     CALL mpi_sendrecv(buff_jxyz_out,count,mpi_xp_c,nbr_L,16+ig, & ! Send to Left the first
                       buff_jxyz_in ,count,mpi_xp_c,nbr_R,16+ig, & ! Recieve from Right the last+1
                       comm0, status, ierr)
     IF (nbr_R .NE. MPI_PROC_NULL) &
-      moments(:,last+ig,:,:,:,:,updatetlevel) = buff_jxyz_in
+      moments(:,last+ig,:,:,:,:,moment_tlevel) = buff_jxyz_in
   ENDDO
 #endif
 END SUBROUTINE update_ghosts_p_mom
@@ -130,7 +130,7 @@ END SUBROUTINE update_ghosts_p_mom
 
 SUBROUTINE update_ghosts_z_mom
   USE geometry,         ONLY: ikx_zBC_L, ikx_zBC_R, pb_phase_L, pb_phase_R
-  USE time_integration, ONLY: updatetlevel
+  USE time_integration, ONLY: moment_tlevel
   USE parallel, ONLY: comm0,nbr_U,nbr_D,num_procs_z
   USE fields,   ONLY: moments
   USE grid,     ONLY: local_na,local_np,local_nj,local_nky,local_nkx,local_nz,&
@@ -146,20 +146,20 @@ SUBROUTINE update_ghosts_z_mom
     !!!!!!!!!!! Send ghost to up neighbour !!!!!!!!!!!!!!!!!!!!!!
     ! Send the last local moment to fill the -1 neighbour ghost
     DO ig=1,ngz_o2
-      CALL mpi_sendrecv(moments(:,:,:,:,:,last-(ig-1),updatetlevel),count,mpi_xp_c,nbr_U,24+ig, & ! Send to Up the last
+      CALL mpi_sendrecv(moments(:,:,:,:,:,last-(ig-1),moment_tlevel),count,mpi_xp_c,nbr_U,24+ig, & ! Send to Up the last
                                        buff_pjxy_zBC(:,:,:,:,:,-ig),count,mpi_xp_c,nbr_D,24+ig, & ! Recieve from Down the first-1
                         comm0, status, ierr)
     ENDDO
     !!!!!!!!!!! Send ghost to down neighbour !!!!!!!!!!!!!!!!!!!!!!
     DO ig=1,ngz_o2
-      CALL mpi_sendrecv(moments(:,:,:,:,:,first+(ig-1),updatetlevel),count,mpi_xp_c,nbr_D,26+ig, & ! Send to Down the first
+      CALL mpi_sendrecv(moments(:,:,:,:,:,first+(ig-1),moment_tlevel),count,mpi_xp_c,nbr_D,26+ig, & ! Send to Down the first
                                          buff_pjxy_zBC(:,:,:,:,:,ig),count,mpi_xp_c,nbr_U,26+ig, & ! Recieve from Up the last+1
                         comm0, status, ierr)
     ENDDO
   ELSE !No parallel (just copy)
     DO ig=1,ngz_o2
-      buff_pjxy_zBC(:,:,:,:,:,-ig) = moments(:,:,:,:,:, last-(ig-1),updatetlevel)
-      buff_pjxy_zBC(:,:,:,:,:, ig) = moments(:,:,:,:,:,first+(ig-1),updatetlevel)
+      buff_pjxy_zBC(:,:,:,:,:,-ig) = moments(:,:,:,:,:, last-(ig-1),moment_tlevel)
+      buff_pjxy_zBC(:,:,:,:,:, ig) = moments(:,:,:,:,:,first+(ig-1),moment_tlevel)
     ENDDO
   ENDIF
   DO iky = 1,local_nky
@@ -169,11 +169,11 @@ SUBROUTINE update_ghosts_z_mom
       IF (ikxBC_L .NE. -99) THEN
         ! Fill the lower ghosts cells with the buffer value (upper cells from LEFT process)
         DO ig=1,ngz_o2
-          moments(:,:,:,iky,ikx,first-ig,updatetlevel) = pb_phase_L(iky)*buff_pjxy_zBC(:,:,:,iky,ikxBC_L,-ig)
+          moments(:,:,:,iky,ikx,first-ig,moment_tlevel) = pb_phase_L(iky)*buff_pjxy_zBC(:,:,:,iky,ikxBC_L,-ig)
         ENDDO
       ELSE
         DO ig=1,ngz_o2
-          moments(:,:,:,iky,ikx,first-ig,updatetlevel) = 0._xp
+          moments(:,:,:,iky,ikx,first-ig,moment_tlevel) = 0._xp
         ENDDO
       ENDIF
       ikxBC_R = ikx_zBC_R(iky,ikx);
@@ -181,11 +181,11 @@ SUBROUTINE update_ghosts_z_mom
       IF (ikxBC_R .NE. -99) THEN
         ! Fill the upper ghosts cells with the buffer value (lower cells from RIGHT process)
         DO ig=1,ngz_o2
-          moments(:,:,:,iky,ikx,last+ig,updatetlevel) = pb_phase_R(iky)*buff_pjxy_zBC(:,:,:,iky,ikxBC_R,ig)
+          moments(:,:,:,iky,ikx,last+ig,moment_tlevel) = pb_phase_R(iky)*buff_pjxy_zBC(:,:,:,iky,ikxBC_R,ig)
         ENDDO
       ELSE
         DO ig=1,ngz_o2
-          moments(:,:,:,iky,ikx,last+ig,updatetlevel) = 0._xp
+          moments(:,:,:,iky,ikx,last+ig,moment_tlevel) = 0._xp
         ENDDO
       ENDIF
     ENDDO

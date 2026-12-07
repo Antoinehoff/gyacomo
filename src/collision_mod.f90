@@ -122,7 +122,7 @@ CONTAINS
                     local_nky, local_nkx, local_nz, kp2array, nzgrid, &
                     ngp_o2, ngj_o2, ngz_o2
     USE species,          ONLY: sigma2_tau_o2, nu_ab
-    USE time_integration, ONLY: updatetlevel
+    USE time_integration, ONLY: moment_tlevel
     USE array,            ONLY: Capj
     USE fields,           ONLY: moments
     IMPLICIT NONE
@@ -144,9 +144,9 @@ CONTAINS
 
       !** Assembling collison operator **
       ! -nuee (p + 2j) Nepj
-      TColl_ = -nu_ab(ia,ia) * (p_xp + 2._xp*j_xp)*moments(ia,ipi,iji,iky,ikx,izi,updatetlevel)
+      TColl_ = -nu_ab(ia,ia) * (p_xp + 2._xp*j_xp)*moments(ia,ipi,iji,iky,ikx,izi,moment_tlevel)
       IF(GK_CO) THEN
-        TColl_ = TColl_ - nu_ab(ia,ia) *2._xp*ba_2*moments(ia,ipi,iji,iky,ikx,izi,updatetlevel)
+        TColl_ = TColl_ - nu_ab(ia,ia) *2._xp*ba_2*moments(ia,ipi,iji,iky,ikx,izi,moment_tlevel)
       ENDIF
       Capj(ia,ip,ij,iky,ikx,iz) = TColl_
     ENDDO
@@ -166,7 +166,7 @@ CONTAINS
                     local_nky, local_nkx, local_nz, ngz_o2,&
                     kp2array
     USE species,          ONLY: nu_ab, tau, q_tau
-    USE time_integration, ONLY: updatetlevel
+    USE time_integration, ONLY: moment_tlevel
     USE array,            ONLY: Capj
     USE fields,           ONLY: moments, phi
     USE prec_const,       ONLY: xp, SQRT2, twothird
@@ -190,18 +190,18 @@ CONTAINS
                 !** Assembling collison operator **
                 IF( (p_xp .EQ. 0._xp) .AND. (j_xp .EQ. 0._xp)) THEN !Ca00
                   Tmp = tau(ia)**2 * kp2_xp**2*(&
-                    67._xp/120._xp      *moments(ia,ip0,ij0,iky,ikx,izi,updatetlevel)&
-                   +67._xp*SQRT2/240._xp*moments(ia,ip2,ij0,iky,ikx,izi,updatetlevel)&
-                   -67._xp/240._xp      *moments(ia,ip0,ij1,iky,ikx,izi,updatetlevel)&
+                    67._xp/120._xp      *moments(ia,ip0,ij0,iky,ikx,izi,moment_tlevel)&
+                   +67._xp*SQRT2/240._xp*moments(ia,ip2,ij0,iky,ikx,izi,moment_tlevel)&
+                   -67._xp/240._xp      *moments(ia,ip0,ij1,iky,ikx,izi,moment_tlevel)&
                    -3._xp/10._xp        *q_tau(ia)*phi(iky,ikx,izi))
                 ELSEIF( (p_xp .EQ. 2._xp) .AND. (j_xp .EQ. 0._xp)) THEN ! Ca20
                   Tmp = tau(ia) * kp2_xp*(&
-                   -SQRT2*twothird*moments(ia,ip0,ij0,iky,ikx,izi,updatetlevel)&
-                   -2._xp*twothird*moments(ia,ip2,ij0,iky,ikx,izi,updatetlevel))
+                   -SQRT2*twothird*moments(ia,ip0,ij0,iky,ikx,izi,moment_tlevel)&
+                   -2._xp*twothird*moments(ia,ip2,ij0,iky,ikx,izi,moment_tlevel))
                 ELSEIF( (p_xp .EQ. 0._xp) .AND. (j_xp .EQ. 1._xp)) THEN ! Ca01
                   Tmp = tau(ia) * kp2_xp*(&
-                    2._xp*twothird*moments(ia,ip0,ij0,iky,ikx,izi,updatetlevel)&
-                   -2._xp*twothird*moments(ia,ip0,ij1,iky,ikx,izi,updatetlevel))
+                    2._xp*twothird*moments(ia,ip0,ij0,iky,ikx,izi,moment_tlevel)&
+                   -2._xp*twothird*moments(ia,ip0,ij1,iky,ikx,izi,moment_tlevel))
                 ELSE
                   Tmp = 0._xp
                 ENDIF
@@ -234,7 +234,7 @@ CONTAINS
                     ip0, ip1, ip2, ij0, ij1, ngp_o2, ngj_o2, ngz_o2, &
                     local_nky, local_nkx, local_nz
     USE species,          ONLY: nu_ab
-    USE time_integration, ONLY: updatetlevel
+    USE time_integration, ONLY: moment_tlevel
     USE array,            ONLY: Capj
     USE fields,           ONLY: moments
     USE prec_const,       ONLY: xp, SQRT2, twothird
@@ -255,15 +255,15 @@ CONTAINS
                 p_xp      = REAL(parray(ipi),xp)
                 j_xp      = REAL(jarray(iji),xp)
                 !** Assembling collison operator **
-                Tmp = -(p_xp + 2._xp*j_xp)*moments(ia,ipi,iji,iky,ikx,izi,updatetlevel)
+                Tmp = -(p_xp + 2._xp*j_xp)*moments(ia,ipi,iji,iky,ikx,izi,moment_tlevel)
                 IF( (p_xp .EQ. 1._xp) .AND. (j_xp .EQ. 0._xp)) THEN !Ce10
-                  Tmp = Tmp +  moments(ia,ip1,ij1,iky,ikx,iz,updatetlevel)
+                  Tmp = Tmp +  moments(ia,ip1,ij1,iky,ikx,iz,moment_tlevel)
                 ELSEIF( (p_xp .EQ. 2._xp) .AND. (j_xp .EQ. 0._xp)) THEN ! Ca20
-                  Tmp = Tmp +       twothird*moments(ia,ip2,ij0,iky,ikx,izi,updatetlevel) &
-                            - SQRT2*twothird*moments(ia,ip0,ij1,iky,ikx,izi,updatetlevel)
+                  Tmp = Tmp +       twothird*moments(ia,ip2,ij0,iky,ikx,izi,moment_tlevel) &
+                            - SQRT2*twothird*moments(ia,ip0,ij1,iky,ikx,izi,moment_tlevel)
                 ELSEIF( (p_xp .EQ. 0._xp) .AND. (j_xp .EQ. 1._xp)) THEN ! Ca01
-                  Tmp = Tmp +  2._xp*twothird*moments(ia,ip0,ij1,iky,ikx,izi,updatetlevel) &
-                              -SQRT2*twothird*moments(ia,ip2,ij0,iky,ikx,izi,updatetlevel)
+                  Tmp = Tmp +  2._xp*twothird*moments(ia,ip0,ij1,iky,ikx,izi,moment_tlevel) &
+                              -SQRT2*twothird*moments(ia,ip2,ij0,iky,ikx,izi,moment_tlevel)
                 ENDIF
                 Capj(ia,ip,ij,iky,ikx,iz) = nu_ab(ia,ia) * Tmp
               ENDDO

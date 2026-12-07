@@ -69,7 +69,8 @@ SUBROUTINE stepon
       
       IF( nlend ) EXIT ! exit do loop
 
-      CALL MPI_BARRIER(MPI_COMM_WORLD,ierr)
+      ! checkfield_all already reduces the stop flag on every rank.
+      ! Subsequent ghost exchanges/FFTs provide their required synchronization.
       !----- AFTER: All fields are updated for step = n+1
 
    END DO SUBSTEPS
@@ -101,7 +102,7 @@ CONTAINS
 
    SUBROUTINE anti_aliasing
       USE fields, ONLY: moments
-      USE time_integration, ONLY: updatetlevel
+      USE time_integration, ONLY: moment_tlevel
       USE grid,   ONLY: local_na,local_np,local_nj,local_nky,local_nkx,local_nz,&
          ngp,ngj,ngz, AA_x, AA_y
       IMPLICIT NONE
@@ -109,11 +110,12 @@ CONTAINS
       z: DO iz = 1,local_nz+ngz
          kx:DO ikx= 1,local_nkx
             ky:DO iky=1,local_nky
+               IF (AA_x(ikx)*AA_y(iky) == 1._xp) CYCLE ky
                j: DO ij=1,local_nj+ngj
                   p: DO ip=1,local_np+ngp
                      a: DO ia=1,local_na
-                        moments(ia,ip,ij,iky,ikx,iz,updatetlevel) =&
-                           AA_x(ikx)* AA_y(iky) * moments(ia,ip,ij,iky,ikx,iz,updatetlevel)
+                        moments(ia,ip,ij,iky,ikx,iz,moment_tlevel) =&
+                           AA_x(ikx)* AA_y(iky) * moments(ia,ip,ij,iky,ikx,iz,moment_tlevel)
                      ENDDO a
                   ENDDO p
                ENDDO j
@@ -124,7 +126,7 @@ CONTAINS
 
    SUBROUTINE enforce_symmetry ! Force X(k) = X(N-k)* complex conjugate symmetry
       USE fields, ONLY: phi, psi, dBpar, moments
-      USE time_integration, ONLY: updatetlevel
+      USE time_integration, ONLY: moment_tlevel
       USE grid,   ONLY: total_nkx, ikx0,iky0, contains_ky0
       IMPLICIT NONE
       INTEGER :: ikx
@@ -135,12 +137,12 @@ CONTAINS
          ! p: DO ip=1,local_np+ngp
          ! a: DO ia=1,local_na
          DO ikx=2,total_nkx/2 !symmetry at ky = 0
-            moments(:,:,:,iky0,ikx,:,updatetlevel) = &
-               CONJG(moments(:,:,:,iky0,total_nkx+2-ikx,:,updatetlevel))
+            moments(:,:,:,iky0,ikx,:,moment_tlevel) = &
+               CONJG(moments(:,:,:,iky0,total_nkx+2-ikx,:,moment_tlevel))
          END DO
          ! must be real at origin and top right
-         moments(:,:,:, iky0,ikx0,:,updatetlevel) = &
-            REAL(moments(:,:,:, iky0,ikx0,:,updatetlevel),xp)
+         moments(:,:,:, iky0,ikx0,:,moment_tlevel) = &
+            REAL(moments(:,:,:, iky0,ikx0,:,moment_tlevel),xp)
          ! ENDDO a
          ! ENDDO p
          ! ENDDO j

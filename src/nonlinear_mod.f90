@@ -1,7 +1,7 @@
 MODULE nonlinear
   USE array,       ONLY : dnjs, Sapj, kernel, kernel_dB
-  USE fourier,     ONLY : bracket_sum_r, bracket_sum_c, planf, planb, poisson_bracket_and_sum,&
-                          apply_inv_ExB_NL_factor
+  USE fourier,     ONLY : bracket_sum_r, bracket_sum_c, planf,&
+                          apply_inv_ExB_NL_factor, prepare_bracket_potential, poisson_bracket_cached
   USE fields,      ONLY : phi, psi, dBpar, moments
   USE grid,        ONLY : local_na, &
                          local_np,ngp_o2,parray,pmax,&
@@ -13,7 +13,7 @@ MODULE nonlinear
   USE closure,     ONLY : evolve_mom, nmaxarray, smaxarray
   USE prec_const,  ONLY : xp, imagu
   USE species,     ONLY : sqrt_tau_o_sigma, tau_q
-  USE time_integration, ONLY : updatetlevel
+  USE time_integration, ONLY : moment_tlevel
   USE ExB_shear_flow,   ONLY : ExB_NL_factor, inv_ExB_NL_factor
   use, intrinsic :: iso_c_binding
 
@@ -22,6 +22,9 @@ MODULE nonlinear
   INCLUDE 'fftw3-mpi.f03'
 
   COMPLEX(xp), DIMENSION(:,:), ALLOCATABLE :: F_cmpx, G_cmpx
+  ! Only one z plane is cached; refreshed on each RHS evaluation.
+  REAL(xp), ALLOCATABLE, PRIVATE :: potential_dx(:,:,:,:,:,:), potential_dy(:,:,:,:,:,:)
+  LOGICAL, ALLOCATABLE, PRIVATE :: potential_ready(:,:,:)
   INTEGER :: in, is, p_int, j_int, n_int
   INTEGER :: smax
   REAL(xp):: sqrt_p, sqrt_pp1, inv_kx_ZF
@@ -33,6 +36,11 @@ SUBROUTINE nonlinear_init
   IMPLICIT NONE
   ALLOCATE( F_cmpx(local_nky,total_nkx))
   ALLOCATE( G_cmpx(local_nky,total_nkx))
+  IF (LINEARITY == 'nonlinear') THEN
+    ALLOCATE(potential_dx(Ny,local_nx,MAXVAL(nmaxarray)+1,nzgrid,local_na,1+MERGE(1,0,EM)))
+    ALLOCATE(potential_dy, MOLD=potential_dx)
+    ALLOCATE(potential_ready(MAXVAL(nmaxarray)+1,nzgrid,local_na))
+  ENDIF
   inv_kx_ZF = ikxZF/deltakx
 END SUBROUTINE nonlinear_init
 
@@ -61,6 +69,7 @@ SUBROUTINE compute_nonlinear
   ! COMPLEX(xp), DIMENSION(Ny/2+1,local_nx) :: invinvfactor ! TEST
   z:DO iz = 1,local_nz
     izi = iz + ngz_o2
+    potential_ready = .FALSE.
     j:DO ij = 1,local_nj ! Loop over Laguerre moments
       iji = ij + ngj_o2
       j_int=jarray(iji)
@@ -77,62 +86,72 @@ SUBROUTINE compute_nonlinear
             n:DO in = 1,nmaxarray(ij)+1 ! Loop over laguerre for the sum
               ini = in+ngj_o2
   !-----------!! ELECTROSTATIC CONTRIBUTION
-              ! First convolution terms
-              DO ikx = 1,total_nkx
-                DO iky = 1,local_nky
-                  F_cmpx(iky,ikx) = phi(iky,ikx,izi) * kernel(ia,ini,iky,ikx,izi,eo)
-                ENDDO
-              ENDDO
-              ! delta B_par part of the gyrokinetic potential, (tau/q) x 2J1/l dBpar,
-              ! has the same velocity structure (p = 0, Laguerre sum) as phi, so it
-              ! rides on the same bracket: F -> K_n phi + (tau/q) K'_n dBpar.
-              IF(BPAR) THEN
+              IF (.NOT. potential_ready(in,eo,ia)) THEN
+                ! First convolution terms
                 DO ikx = 1,total_nkx
                   DO iky = 1,local_nky
-                    F_cmpx(iky,ikx) = F_cmpx(iky,ikx) &
-                      + tau_q(ia)*dBpar(iky,ikx,izi) * kernel_dB(ia,ini,iky,ikx,izi,eo)
+                    F_cmpx(iky,ikx) = phi(iky,ikx,izi) * kernel(ia,ini,iky,ikx,izi,eo)
                   ENDDO
                 ENDDO
-              ENDIF
-              ! ExB shearing as a additional zonal mode in the ES potential
-              IF(abs(ZFrate) .GT. 0) THEN
-                ikxExBp = ikxZF + 1
-                ikxExBn = total_nkx - (ikxExBp - 2)
-                IF(ZF_ONLY) F_cmpx = 0._xp
-                IF(contains_kx0 .AND. contains_ky0) THEN
-                  F_cmpx(iky0,ikxExBp) = F_cmpx(iky0,ikxExBp) + 8._xp*ZFrate*inv_kx_ZF * kernel(ia,ini,iky0,ikxExBp,izi,eo)
-                  F_cmpx(iky0,ikxExBn) = F_cmpx(iky0,ikxExBn) + 8._xp*ZFrate*inv_kx_ZF * kernel(ia,ini,iky0,ikxExBn,izi,eo)
+                ! delta B_par part of the gyrokinetic potential, (tau/q) x 2J1/l dBpar,
+                ! has the same velocity structure (p = 0, Laguerre sum) as phi, so it
+                ! rides on the same bracket: F -> K_n phi + (tau/q) K'_n dBpar.
+                IF(BPAR) THEN
+                  DO ikx = 1,total_nkx
+                    DO iky = 1,local_nky
+                      F_cmpx(iky,ikx) = F_cmpx(iky,ikx) &
+                        + tau_q(ia)*dBpar(iky,ikx,izi) * kernel_dB(ia,ini,iky,ikx,izi,eo)
+                    ENDDO
+                  ENDDO
                 ENDIF
+                ! ExB shearing as a additional zonal mode in the ES potential
+                IF(abs(ZFrate) .GT. 0) THEN
+                  ikxExBp = ikxZF + 1
+                  ikxExBn = total_nkx - (ikxExBp - 2)
+                  IF(ZF_ONLY) F_cmpx = 0._xp
+                  IF(contains_kx0 .AND. contains_ky0) THEN
+                    F_cmpx(iky0,ikxExBp) = F_cmpx(iky0,ikxExBp) + 8._xp*ZFrate*inv_kx_ZF * kernel(ia,ini,iky0,ikxExBp,izi,eo)
+                    F_cmpx(iky0,ikxExBn) = F_cmpx(iky0,ikxExBn) + 8._xp*ZFrate*inv_kx_ZF * kernel(ia,ini,iky0,ikxExBn,izi,eo)
+                  ENDIF
+                ENDIF
+                CALL prepare_bracket_potential(kyarray,kxarray,AA_y,AA_x,F_cmpx, &
+                  ExB_NL_CORRECTION,ExB_NL_factor,potential_dx(:,:,in,eo,ia,1),potential_dy(:,:,in,eo,ia,1))
+                IF (EM) THEN
+                  F_cmpx(:,:) = -sqrt_tau_o_sigma(ia) * psi(:,:,izi) * kernel(ia,ini,:,:,izi,eo)
+                  CALL prepare_bracket_potential(kyarray,kxarray,AA_y,AA_x,F_cmpx, &
+                    ExB_NL_CORRECTION,ExB_NL_factor,potential_dx(:,:,in,eo,ia,2),potential_dy(:,:,in,eo,ia,2))
+                ENDIF
+                potential_ready(in,eo,ia) = .TRUE.
               ENDIF
               ! Second convolution terms
               G_cmpx = 0._xp ! initialization of the sum
               ! Upper bound of the sum over s for this (n,j), set by the nonlinear closure
               smax   = smaxarray(in,ij)
               s1:DO is = 1, smax+1 ! sum truncation on number of moments
+                IF (dnjs(in,ij,is) == 0._xp) CYCLE
                 isi = is + ngj_o2
                 G_cmpx(:,:) = G_cmpx(:,:) + &
-                  dnjs(in,ij,is) * moments(ia,ipi,isi,:,:,izi,updatetlevel)
+                  dnjs(in,ij,is) * moments(ia,ipi,isi,:,:,izi,moment_tlevel)
               ENDDO s1
               ! this function adds its result to bracket_sum_r
-                CALL poisson_bracket_and_sum( kyarray,kxarray,inv_Ny,inv_Nx,AA_y,AA_x,&
-                                              local_nky,total_nkx,F_cmpx,G_cmpx,&
-                                              ExB_NL_CORRECTION, ExB_NL_factor, bracket_sum_r)
+                CALL poisson_bracket_cached(kyarray,kxarray,inv_Ny,inv_Nx,AA_y,AA_x,G_cmpx, &
+                  ExB_NL_CORRECTION,ExB_NL_factor,potential_dx(:,:,in,eo,ia,1), &
+                  potential_dy(:,:,in,eo,ia,1),bracket_sum_r)
   !-----------!! ELECTROMAGNETIC CONTRIBUTION -sqrt(tau)/sigma*{Sum_s dnjs [sqrt(p+1)Nap+1s + sqrt(p)Nap-1s], Kernel psi}
               IF(EM) THEN
-                ! First convolution terms
-                F_cmpx(:,:) = -sqrt_tau_o_sigma(ia) * psi(:,:,izi) * kernel(ia,ini,:,:,izi,eo)
                 ! Second convolution terms
                 G_cmpx = 0._xp ! initialization of the sum
                 s2:DO is = 1, smax+1 ! sum truncation on number of moments
+                  IF (dnjs(in,ij,is) == 0._xp) CYCLE
                   isi = is + ngj_o2
                   G_cmpx(:,:)  = G_cmpx(:,:) + &
-                    dnjs(in,ij,is) * (sqrt_pp1*moments(ia,ipi+1,isi,:,:,izi,updatetlevel)&
-                                    +sqrt_p  *moments(ia,ipi-1,isi,:,:,izi,updatetlevel))
+                    dnjs(in,ij,is) * (sqrt_pp1*moments(ia,ipi+1,isi,:,:,izi,moment_tlevel)&
+                                    +sqrt_p  *moments(ia,ipi-1,isi,:,:,izi,moment_tlevel))
                 ENDDO s2
                 ! this function adds its result to bracket_sum_r
-                CALL poisson_bracket_and_sum( kyarray,kxarray,inv_Ny,inv_Nx,AA_y,AA_x,&
-                                              local_nky,total_nkx,F_cmpx,G_cmpx,&
-                                              ExB_NL_CORRECTION, ExB_NL_factor, bracket_sum_r)
+                CALL poisson_bracket_cached(kyarray,kxarray,inv_Ny,inv_Nx,AA_y,AA_x,G_cmpx, &
+                  ExB_NL_CORRECTION,ExB_NL_factor,potential_dx(:,:,in,eo,ia,2), &
+                  potential_dy(:,:,in,eo,ia,2),bracket_sum_r)
               ENDIF
             ENDDO n
             ! Apply the ExB shearing rate factor before going back to k-space

@@ -124,6 +124,26 @@ SUBROUTINE grad_z2(local_nz,ngz,inv_deltaz,f,ddz2f)
   ddz2f = ddz2f * inv_deltaz**2
 END SUBROUTINE grad_z2
 
+SUBROUTINE grad_z2_5D(local_nz,ngz,inv_deltaz,f,ddz2f)
+  ! Compute the second order fourth derivative for periodic boundary condition
+  implicit none
+  INTEGER,  INTENT(IN) :: local_nz, ngz
+  REAL(xp), INTENT(IN) :: inv_deltaz
+  COMPLEX(xp),dimension(:,:,:,:,:,:), INTENT(IN)  :: f
+  COMPLEX(xp),dimension(:,:,:,:,:,:),     INTENT(OUT) :: ddz2f
+  INTEGER :: iz
+  IF(ngz .GT. 3) THEN ! Cannot apply four points stencil on less than four points grid
+      DO iz = 1,local_nz
+       ddz2f(:,:,:,:,:,iz) = inv_deltaz**2*&
+          (dz2_usu(-2)*f(:,:,:,:,:,iz  ) + dz2_usu(-1)*f(:,:,:,:,:,iz+1) &
+          +dz2_usu( 0)*f(:,:,:,:,:,iz+2)&
+          +dz2_usu( 1)*f(:,:,:,:,:,iz+3) + dz2_usu( 2)*f(:,:,:,:,:,iz+4))
+      ENDDO
+  ELSE
+    ddz2f = 0._xp
+  ENDIF
+END SUBROUTINE grad_z2_5D
+
 SUBROUTINE grad_z4_5D(local_nz,ngz,inv_deltaz,f,ddz4f)
   ! Compute the second order fourth derivative for periodic boundary condition
   implicit none

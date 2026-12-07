@@ -192,7 +192,7 @@ SUBROUTINE apply_closure_model
   USE prec_const, ONLY: xp
   USE grid,       ONLY: local_nj,ngj,local_np,ngp,local_na,deltap,ngj_o2,ngp_o2
   USE fields,     ONLY: moments
-  USE time_integration, ONLY: updatetlevel
+  USE time_integration, ONLY: moment_tlevel
   USE CLA, ONLY: c_Pp1, c_Pp2, c_Jp1
   USE parallel, ONLY: num_procs_p
   IMPLICIT NONE
@@ -202,7 +202,7 @@ SUBROUTINE apply_closure_model
     DO ip = 1,local_np+ngp
       DO ia = 1,local_na
         IF(.NOT. evolve_mom(ip,ij))&
-          moments(ia,ip,ij,:,:,:,updatetlevel) = 0._xp
+          moments(ia,ip,ij,:,:,:,moment_tlevel) = 0._xp
       ENDDO
     ENDDO
   ENDDO  
@@ -219,43 +219,43 @@ SUBROUTINE apply_closure_model
           !! P+1 truncation : NaP+1,j = sum_{q=0}^P c^{P+1}_q Nqj
           DO ij = 1, local_nj
             iji = ij + ngj_o2
-            moments(ia,ipmax+1,iji,:,:,:,updatetlevel) = 0._xp
+            moments(ia,ipmax+1,iji,:,:,:,moment_tlevel) = 0._xp
             DO iq = 1, local_np
               iqi = iq + ngp_o2
-              moments(ia,ipmax+1,iji,:,:,:,updatetlevel) = moments(ia,ipmax+1,iji,:,:,:,updatetlevel) &
-                + c_Pp1(iq) * moments(ia,iqi,iji,:,:,:,updatetlevel)
+              moments(ia,ipmax+1,iji,:,:,:,moment_tlevel) = moments(ia,ipmax+1,iji,:,:,:,moment_tlevel) &
+                + c_Pp1(iq) * moments(ia,iqi,iji,:,:,:,moment_tlevel)
             ENDDO
           ENDDO
           !! P+2 truncation : NaP+2,j = sum_{q=0}^P c^{P+2}_q Nqj
           DO ij = 1, local_nj
             iji = ij + ngj_o2
-            moments(ia,ipmax+2,iji,:,:,:,updatetlevel) = 0._xp
+            moments(ia,ipmax+2,iji,:,:,:,moment_tlevel) = 0._xp
             DO iq = 1, local_np
               iqi = iq + ngp_o2
-              moments(ia,ipmax+2,iji,:,:,:,updatetlevel) = moments(ia,ipmax+2,iji,:,:,:,updatetlevel) &
-                + c_Pp2(iq) * moments(ia,iqi,iji,:,:,:,updatetlevel)
+              moments(ia,ipmax+2,iji,:,:,:,moment_tlevel) = moments(ia,ipmax+2,iji,:,:,:,moment_tlevel) &
+                + c_Pp2(iq) * moments(ia,iqi,iji,:,:,:,moment_tlevel)
             ENDDO
           ENDDO
         ELSE
           !! P+2 truncation only : NaP+2,j = sum_{q=0}^P c^{P+2}_q Nqj
           DO ij = 1, local_nj
             iji = ij + ngj_o2
-            moments(ia,ipmax+1,iji,:,:,:,updatetlevel) = 0._xp
+            moments(ia,ipmax+1,iji,:,:,:,moment_tlevel) = 0._xp
             DO iq = 1, local_np
               iqi = iq + ngp_o2
-              moments(ia,ipmax+1,iji,:,:,:,updatetlevel) = moments(ia,ipmax+1,iji,:,:,:,updatetlevel) &
-                + c_Pp2(2*(iq-1)+1) * moments(ia,iqi,iji,:,:,:,updatetlevel)
+              moments(ia,ipmax+1,iji,:,:,:,moment_tlevel) = moments(ia,ipmax+1,iji,:,:,:,moment_tlevel) &
+                + c_Pp2(2*(iq-1)+1) * moments(ia,iqi,iji,:,:,:,moment_tlevel)
             ENDDO
           ENDDO
         ENDIF
         !! J+1 truncation : Nap,J+1 = sum_{k=0}^J c^{J+1}_k Npk
         DO ip = 1, local_np
           ipi = ip + ngp_o2
-          moments(ia,ipi,ijmax+1,:,:,:,updatetlevel) = 0._xp
+          moments(ia,ipi,ijmax+1,:,:,:,moment_tlevel) = 0._xp
           DO ik = 1, local_nj
             iki = ik + ngj_o2
-            moments(ia,iki,ijmax+1,:,:,:,updatetlevel) = moments(ia,iki,ijmax+1,:,:,:,updatetlevel) &
-              + c_Jp1(ik) * moments(ia,ipi,iki,:,:,:,updatetlevel)
+            moments(ia,iki,ijmax+1,:,:,:,moment_tlevel) = moments(ia,iki,ijmax+1,:,:,:,moment_tlevel) &
+              + c_Jp1(ik) * moments(ia,ipi,iki,:,:,:,moment_tlevel)
           ENDDO
         ENDDO    
       ENDDO  

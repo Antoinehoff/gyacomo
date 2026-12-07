@@ -7,11 +7,11 @@ MODULE array
   COMPLEX(xp), DIMENSION(:,:,:,:,:,:,:), ALLOCATABLE :: moments_rhs
 
   ! Arrays of non-adiabatique moments
-  COMPLEX(xp), DIMENSION(:,:,:,:,:,:), ALLOCATABLE :: nadiab_moments
+  COMPLEX(xp), DIMENSION(:,:,:,:,:,:), ALLOCATABLE, TARGET :: nadiab_moments
 
   ! Derivatives and interpolated moments
   COMPLEX(xp), DIMENSION(:,:,:,:,:,:), ALLOCATABLE :: ddz_napj
-  COMPLEX(xp), DIMENSION(:,:,:,:,:,:), ALLOCATABLE :: interp_napj
+  COMPLEX(xp), DIMENSION(:,:,:,:,:,:), POINTER, CONTIGUOUS :: interp_napj => NULL()
   COMPLEX(xp), DIMENSION(:,:,:,:,:,:), ALLOCATABLE :: ddzND_Napj
 
   ! Non linear term array (ip,ij,iky,ikx,iz)

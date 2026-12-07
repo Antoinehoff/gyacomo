@@ -162,6 +162,7 @@ PROGRAM test_nonlinear_closure
   ! sum_j |N_pj|^2 for every (species, p) separately.
   CALL section('ExB bracket: sum over j and k of Re(N* S) per species and p')
   CALL fill_random_fields(with_psi=.FALSE.)
+  CALL check_cached_bracket
   CALL compute_Sapj
   worst_rel = 0._xp
   DO ia = 1,local_na
@@ -205,6 +206,36 @@ PROGRAM test_nonlinear_closure
   CALL finish_suite
 
 CONTAINS
+
+  SUBROUTINE check_cached_bracket
+    USE fourier, ONLY: bracket_sum_r, poisson_bracket_and_sum, prepare_bracket_potential, poisson_bracket_cached
+    USE grid, ONLY: Ny, local_nx, kyarray, AA_x, AA_y, inv_Nx, inv_Ny
+    USE prec_const, ONLY: imagu
+    REAL(xp) :: reference(Ny,local_nx), dxF(Ny,local_nx), dyF(Ny,local_nx)
+    COMPLEX(xp) :: f(local_nky,total_nkx), g(local_nky,total_nkx), factor(total_nkx,local_nky)
+    INTEGER :: ix, iy, mode
+    LOGICAL :: shear_on
+    f = phi(:,:,1+ngz_o2)
+    g = moments(1,1+ngp_o2,1+ngj_o2,:,:,1+ngz_o2,1)
+    DO iy=1,local_nky
+      DO ix=1,total_nkx
+        factor(ix,iy) = EXP(imagu*0.017_xp*REAL(ix,xp)*kyarray(iy))
+      ENDDO
+    ENDDO
+    DO mode=0,1
+      shear_on = mode == 1
+      bracket_sum_r = 0._xp
+      CALL poisson_bracket_and_sum(kyarray,kxarray,inv_Ny,inv_Nx,AA_y,AA_x,local_nky,total_nkx, &
+                                    f,g,shear_on,factor,bracket_sum_r)
+      reference = bracket_sum_r(1:Ny,:)
+      CALL prepare_bracket_potential(kyarray,kxarray,AA_y,AA_x,f,shear_on,factor,dxF,dyF)
+      bracket_sum_r = 0._xp
+      CALL poisson_bracket_cached(kyarray,kxarray,inv_Ny,inv_Nx,AA_y,AA_x,g,shear_on,factor,dxF,dyF,bracket_sum_r)
+      CALL check('cached bracket matches reference, including shear', &
+        MAXVAL(ABS(bracket_sum_r(1:Ny,:)-reference)) <= tol_of(100._xp)*MAX(1._xp,MAXVAL(ABS(reference))))
+    ENDDO
+  END SUBROUTINE check_cached_bracket
+
 
   !> Random moments, phi and (optionally) psi on the evolved (p,j) range, with
   !! the ky = 0 row made Hermitian in kx so that the half spectrum describes a

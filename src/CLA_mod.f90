@@ -211,7 +211,7 @@ CONTAINS
       USE fields,           ONLY: moments
       USE grid,             ONLY: total_nky, total_np, total_nj,ngz_o2,&
          local_np, local_nj, local_nz, local_nkx, local_nky, local_na
-      USE time_integration, ONLY: updatetlevel
+      USE time_integration, ONLY: moment_tlevel
       USE basic,            ONLY: start_chrono, stop_chrono, chrono_CLA
       IMPLICIT NONE
 
@@ -233,7 +233,7 @@ CONTAINS
                DO ip = 1,local_np
                   DO ij = 1,local_nj
                      DO iy = 1,local_nky
-                        moments_lky_lpj(iy,local_np*(ij-1)+ip) = moments(ia,ip+ngp_o2,ij+ngj_o2,iy,ix,iz,updatetlevel)
+                        moments_lky_lpj(iy,local_np*(ij-1)+ip) = moments(ia,ip+ngp_o2,ij+ngj_o2,iy,ix,iz,moment_tlevel)
                      ENDDO
                   ENDDO
                ENDDO
@@ -272,7 +272,7 @@ CONTAINS
                DO ip = 1,local_np
                   DO ij = 1,local_nj
                      DO iy = 1,local_nky
-                        moments(ia,ip+ngp_o2,ij+ngj_o2,iy,ix,iz,updatetlevel) = moments_lky_lpj(iy,local_np*(ij-1)+ip)
+                        moments(ia,ip+ngp_o2,ij+ngj_o2,iy,ix,iz,moment_tlevel) = moments_lky_lpj(iy,local_np*(ij-1)+ip)
                      ENDDO
                   ENDDO
                ENDDO
