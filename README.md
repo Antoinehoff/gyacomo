@@ -68,12 +68,15 @@ Gyacomo solves the gyrokinetic Boltzmann equation projected onto a Hermite-Lague
 
 - Include **electromagnetic fluctuations**: the parallel vector potential A∥ (Ampère's law, `beta > 0`) and, with `BPAR = .t.` in the `&MODEL` namelist, the parallel magnetic fluctuation δB∥ solved from perpendicular pressure balance together with Poisson. The output field `dBpar` is normalized to the local field, `dBpar = (δB∥/B0(z)) (L_ref/ρ_s)`. δB∥ needs kinetic electrons, `jmax >= 1`, and a standard kernel model (`KN_MODEL = 'std'`, `'taylor'` or `'pade'`); keep `MHD_PD` on with it (the pressure gradient part of the curvature drift and δB∥ partly cancel: both or neither). Linear KBM and MTM demonstrations are in `testcases/linear_KBM_CBC` and `testcases/linear_MTM`.
 
+- Include the **parallel nonlinearity** (`PARNL = 'phi'` or `'full'` and `rho_star = rho_s/L_ref` in the `&MODEL` namelist, nonlinear runs with `Nz > 4` and `SG = .f.`): the parallel force `-(q/m) b.grad<phi - v_par A_par> dg/dv_par` and, with `'full'`, the nonlinear streaming `-(q/m) <A_par> b.grad g` that conserves phase space with its A∥ part. These terms are one order higher in ρ* than the E×B bracket, hence the explicit `rho_star`; `'phi'` keeps the electrostatic part only, and `PARNL_ELEC_ONLY = .t.` applies them to the negatively charged species only (the electron parallel nonlinearity of Chen & Parker, Phys. Plasmas 32, 124501, 2025). Only the `b.grad` part of `b*` is kept and δB∥ does not enter. The 0D outputs `parnl_W` and `parnl_dWdt` give, per species, `sum |N|^2` and its rate of change by these terms. Equations in the header of the section in `src/nonlinear_mod.f90`, tests in `unit/test_parnl.f90`, cases in `testcases/chen2025_KBM_EPN`.
+
+- Use a **free-energy conserving parallel derivative** (`CONS_DZ = .t.` in the `&MODEL` namelist, `SG = .f.` only, off by default). Parallel streaming and mirror force must cancel in the free energy budget, which the centred z stencil only delivers for the parallel scales it resolves; near the grid scale the linear operator then grows modes that have no drive (seen as `ky = 0` modes at `kx rho_s` of 5 to 10 with kinetic electrons, faster as the time step shrinks). With `CONS_DZ` the streaming derivative is written as `sqrt(B) dz(n/sqrt(B)) + (1/2) dlnB/dz n`, the same operator to the order of the stencil, which makes the cancellation exact. Derivation in `src/processing_mod.f90` (`compute_gradients_z`), test in `unit/test_cons_dz.f90`.
+
 - Simulate in **Z-pinch**, **s-alpha**, **circular**, and **Miller** geometries, and in **stellarator flux tubes from VMEC equilibria** (`geom = 'vmec'`; convert the `wout_*.nc` file with `scripts/python_utilities/wout2h5.py`, see `testcases/linear_ITG_W7X`)
 
-- Use various closures for linear and nonlinear terms
+- Use various closures for linear and nonlinear terms, including a Landau-fluid closure of the Hermite-Laguerre hierarchy (see below)
 
-- Incorporate linear GK Landau, Sugama, and Lorentz collision operators  
-  *(requires precomputed matrices from Cosolver — ask for them!)*
+- Incorporate linearized Landau (Coulomb), Sugama, improved Sugama and pitch-angle (Lorentz) collision operators, multi-species, without any external file in their drift-kinetic form (see below); the gyrokinetic (k_perp dependent) forms still use precomputed matrices from Cosolver
 
 - Add background **ExB shear flows** (Hammett’s method)
 
@@ -100,7 +103,39 @@ Gyacomo solves the gyrokinetic Boltzmann equation projected onto a Hermite-Lague
 Detailed installation and usage instructions are available on the [Gyacomo Wiki](https://gitlab.epfl.ch/ahoffman/Gyacomo/-/wikis/home).
 You can analyze Gyacomo simulations either with matlab scripts stored [here](https://github.com/Antoinehoff/gyacomo-postprocessing) or with python Jupyter notebook with [here](https://github.com/Antoinehoff/personal_gkyl_scripts).
 
-> 🔧 Note: Some collision operators (Sugama, full Coulomb) require you to precompute matrix files using **COSOlver** and place them in the `Gyacomo/iCa` folder before running simulations.
+> 🔧 Note: the *gyrokinetic* Sugama, improved Sugama, Landau and Lorentz operators (`GK_CO = .t.`) need a matrix file (`mat_file` in `&COLLISION`). The files are written by the Python package in `cosolver/` (`python -m cosolver --model SG --pmax 20 --jmax 10`, see `cosolver/README.md`), which replaces the original **COSOlver**. Their drift-kinetic forms are built in the code, see below.
+
+### Collision operators without matrix files
+
+With `mat_file` left at its default `'none'` and `GK_CO = .f.`, the matrices of
+`collision_model = 'LD'` (linearized Landau/Coulomb), `'SG'` (Sugama 2009),
+`'IS'` (improved Sugama 2019: exact Landau elements in the momentum/heat-flux
+plane) and `'LR'` (pitch-angle scattering only) are computed at start-up by
+`src/coulomb_matrices_mod.f90`, for any (P,J) and any mass and temperature
+ratios (`INTERSPECIES = .t.` adds the test and field parts of every species
+pair):
+
+```
+&COLLISION
+  collision_model = 'LD'   ! or 'SG', 'IS', 'LR'
+  GK_CO           = .f.
+  INTERSPECIES    = .t.
+/
+```
+
+The Hermite-Laguerre moments are mapped exactly onto Legendre-Sonine
+functions, where the operator is block diagonal in the Legendre index and its
+test and field parts (Rosenbluth potentials) are integrated by Gauss quadrature.
+The matrices use the COSOlver normalization (`nu_ab` of Frei et al., J. Plasma
+Phys. 2021), so they replace the k_perp = 0 matrices of a COSOlver file; in that
+normalization electrons on a fixed ion background lose momentum at the rate
+`8/(3 sqrt(pi)) nu_ei`. They take about a second per species pair at
+(P,J) = (20,10) and six at (40,20). A gyrokinetic run (`GK_CO = .t.`) with one
+of these models still needs `mat_file`, and stops with a message if it is
+missing. `unit/test_coulomb_matrices.f90` checks them against reference
+matrices (`unit/fixtures/coulomb_matrices_ref.txt`, regenerated by the
+standalone NumPy/SciPy script `unit/coulomb_matrices_reference.py`) and checks
+conservation, self-adjointness and the Lorentz limit.
 
 ### Adaptive time step
 
@@ -127,6 +162,52 @@ limiting eigenvalue go to `/data/input/adaptive_dt`. Other knobs (`dt_min`,
 `dt_max`, `dt_growth`, `dt_hyst`, `dt_lin_safety`, `krylov_dim`, ...) are
 listed in `src/adaptive_dt_mod.f90`; `testcases/adaptive_dt_validation`
 checks the feature end to end.
+
+### Landau-fluid closure
+
+By default the hierarchy is closed by truncation (`N_pj = 0` beyond `pmax`,
+`jmax`), which conserves the free energy but reflects the velocity-space phase
+mixing at the last moment (recurrence, no Landau or toroidal damping at low
+resolution). `hierarchy_closure = 'landau_fluid'` instead sets the first
+non-evolved moment of each of the three phase-mixing ladders of the linear
+hierarchy to a fitted combination of the last retained ones,
+
+```
+N_{P+1,j} = sum_m c_m N_{P-m,j}      parallel streaming (Hermite):  c_m = i sgn(k_par) a_m or b_m
+N_{P+2,j} = sum_m c_m N_{P-2m,j}     curvature drift, v_par^2 part (Hermite):  c_m(w_d<0) = conj c_m(w_d>0)
+N_{p,J+1} = sum_m c_m N_{p,J-m}      grad-B drift, mu part (Laguerre):          idem
+```
+
+a generalisation of the Hammett-Perkins / Smith closures to the three ladders.
+The coefficients are computed at start-up by least squares on the real
+frequency axis against the exact kinetic response of each ladder (plasma
+dispersion and exponential integral functions), `sgn(k_par)` is a Hilbert
+transform along the ballooning chains (so the parallel part needs
+`num_procs_z = 1`), `sgn(w_d)` is local. Only the top rows of the hierarchy
+are changed, so particle number, parallel momentum and both energies are
+conserved exactly for `pmax >= 4`, `jmax >= 2`. Group:
+
+```fortran
+&CLOSURE
+  hierarchy_closure = 'landau_fluid'
+  lf_qpar   = 3        ! terms of the parallel closure   (capped at pmax)
+  lf_qdrift = 2        ! terms of the curvature closure  (capped at pmax/2+1)
+  lf_qperp  = 2        ! terms of the grad-B closure     (capped at jmax+1)
+  lf_par    = .true.   ! switches of the three closures
+  lf_drift  = .true.
+  lf_perp   = .false.  ! the grad-B closure over-damps the tokamak ITG at J <= 4; useful in 2D Z-pinch runs
+  lf_mirror = .false.  ! use the parallel ghost in the mirror terms too (default: truncation there)
+  lf_zonal  = .false.  ! apply the grad-B closure to the ky = 0 row (default: truncation there, see closure_mod)
+/
+```
+
+The benchmarks in `testcases/landau_fluid_closure` (slab Landau damping,
+linear CBC and Z-pinch scans, Rosenbluth-Hinton, nonlinear CBC, electromagnetic
+modes with kinetic electrons) and the derivation notes in
+`doc/landau_fluid_closure.md` document what it does and does not improve; one
+term closures (`lf_q* = 1`) are the robust choice below `(P,J) = (4,2)`, and
+kinetic electrons at finite beta need `(P,J) >= (8,4)` with either closure
+(the closure removes the spurious collisionless electron mode of the truncation).
 
 ### Unit tests
 

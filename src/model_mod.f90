@@ -11,6 +11,8 @@ MODULE model
   INTEGER,  PUBLIC, PROTECTED ::    N_HD =  4         ! order of numerical perpendicular spatial diffusion
   INTEGER,  PUBLIC, PROTECTED ::   N_HDz =  4         ! order of numerical parallel spatial diffusion
   LOGICAL,  PUBLIC, PROTECTED ::   HDz_h =  .false.    ! to apply z-hyperdiffusion on non adiab part
+  LOGICAL,  PUBLIC, PROTECTED :: CONS_DZ =  .false.    ! parallel streaming derivative in the form that cancels the mirror
+                                                      ! term exactly in the free energy budget (collocated z grid only)
   REAL(xp), PUBLIC, PROTECTED ::    mu_z =  0._xp     ! spatial    z-Hyperdiffusivity coefficient (for num. stability)
   REAL(xp), PUBLIC, PROTECTED ::    mu_p =  0._xp     ! kinetic para hyperdiffusivity coefficient (for num. stability)
   REAL(xp), PUBLIC, PROTECTED ::    mu_j =  0._xp     ! kinetic perp hyperdiffusivity coefficient (for num. stability)
@@ -31,6 +33,13 @@ MODULE model
   ! Parallel magnetic fluctuations delta B_par (compressional component), solved
   ! from perpendicular pressure balance together with Poisson. Needs beta > 0.
   LOGICAL,  PUBLIC, PROTECTED ::    BPAR =  .false.
+  ! Parallel nonlinearity -(q/m) grad_par<phi - v_par psi> dg/dv_par (and the
+  ! nonlinear streaming that pairs with its psi part), one order higher in rho*
+  ! than the ExB bracket, see nonlinear_mod. Collocated z grid only.
+  CHARACTER(len=16), &
+            PUBLIC, PROTECTED ::   PARNL = 'none'     ! 'none', 'phi' (phi part only) or 'full' (phi and psi parts)
+  REAL(xp), PUBLIC, PROTECTED ::rho_star =  0._xp     ! rho_s/L_ref, the size of the parallel nonlinearity
+  LOGICAL,  PUBLIC, PROTECTED :: PARNL_ELEC_ONLY = .false. ! apply it to the negatively charged species only
   REAL(xp), PUBLIC, PROTECTED :: ExBrate =  0._xp     ! ExB background shearing rate (radially constant shear flow)
   INTEGER,  PUBLIC, PROTECTED ::   ikxZF =  0         ! Background zonal mode wavenumber (acts in the nonlinear term)
   REAL(xp), PUBLIC, PROTECTED ::  ZFrate =  0._xp     ! Shearing rate of the background zonal mode
@@ -60,14 +69,15 @@ CONTAINS
     USE basic,          ONLY: lu_in, speak
     USE parallel,       ONLY: num_procs_p
     USE prec_const,     ONLY: xp
-    USE grid,           ONLY: jmax ! read before the model namelist
+    USE grid,           ONLY: jmax, Nz, SG ! read before the model namelist
     IMPLICIT NONE
 
     NAMELIST /MODEL/     LINEARITY, RM_LD_T_EQ, FORCE_SYMMETRY, MHD_PD, &
                          Na, ADIAB_E, ADIAB_I, q_i, tau_i, &
-                         mu_x, mu_y, N_HD, N_HDz, HDz_h, mu_z, mu_p, mu_j, HYP_V, &
+                         mu_x, mu_y, N_HD, N_HDz, HDz_h, CONS_DZ, mu_z, mu_p, mu_j, HYP_V, &
                          nu, k_gB, k_cB, k_mB, k_tB, k_ldB, &
-                         beta, BPAR, ExBrate, ExB_NL_CORRECTION,&
+                         beta, BPAR, PARNL, rho_star, PARNL_ELEC_ONLY, &
+                         ExBrate, ExB_NL_CORRECTION,&
                          ikxZF, ZFrate, ZF_ONLY, KN_MODEL, ORDER, ORDER_NUM, ORDER_DEN
 
     READ(lu_in,model)
@@ -124,6 +134,42 @@ CONTAINS
         CALL speak('WARNING: RM_LD_T_EQ removes most of the delta B_par parallel force',0)
     ENDIF
 
+    ! Free energy conserving parallel streaming derivative (processing_mod)
+    IF(CONS_DZ) THEN
+      IF(SG) &
+        ERROR STOP '>> ERROR << CONS_DZ is not implemented on the staggered z grid, set SG = .false.'
+      CALL speak('Parallel streaming derivative in its free energy conserving form (CONS_DZ)',1)
+    ENDIF
+
+    ! Parallel nonlinearity. Like BPAR without beta, it is silently a no-op
+    ! where it has nothing to act on (linear run, no parallel direction).
+    SELECT CASE(TRIM(PARNL))
+    CASE('none')
+    CASE('phi','full')
+      IF(TRIM(LINEARITY) .NE. 'nonlinear') THEN
+        CALL speak('PARNL requires LINEARITY = nonlinear -> parallel nonlinearity is off',1)
+        PARNL = 'none'
+      ELSEIF(Nz .LE. 4) THEN ! the z gradients are only built for Nz > 4 (compute_gradients_z)
+        CALL speak('PARNL requires Nz > 4 -> parallel nonlinearity is off',1)
+        PARNL = 'none'
+      ELSE
+        IF(rho_star .LE. 0._xp) &
+          ERROR STOP '>> ERROR << PARNL requires rho_star > 0 (rho_s/L_ref)'
+        ! The term couples N^p to N^{p-1}, which sit on opposite grids when
+        ! the z grid is staggered: that version is not written.
+        IF(SG) &
+          ERROR STOP '>> ERROR << PARNL is not implemented on the staggered z grid, set SG = .false.'
+        ! The psi part has no source without beta
+        IF((TRIM(PARNL) .EQ. 'full') .AND. (.NOT. EM)) THEN
+          CALL speak('PARNL = full requires beta > 0 -> only the phi part is kept',1)
+          PARNL = 'phi'
+        ENDIF
+        CALL speak('Parallel nonlinearity is included ('//TRIM(PARNL)//')',1)
+      ENDIF
+    CASE DEFAULT
+      ERROR STOP '>> ERROR << PARNL not recognized (none, phi, full)'
+    END SELECT
+
     IF(abs(ExBrate) .LT. epsilon(ExBrate))&
       ExB_NL_CORRECTION = .false.
 
@@ -150,6 +196,7 @@ CONTAINS
     CALL attach(fid, TRIM(str),      "N_HD",    N_HD)
     CALL attach(fid, TRIM(str),      "mu_z",    mu_z)
     CALL attach(fid, TRIM(str),     "HDz_h",   HDz_h)
+    CALL attach(fid, TRIM(str),   "CONS_DZ", CONS_DZ)
     CALL attach(fid, TRIM(str),      "mu_p",    mu_p)
     CALL attach(fid, TRIM(str),      "mu_j",    mu_j)
     CALL attach(fid, TRIM(str),     "HYP_V",   HYP_V)
@@ -160,6 +207,9 @@ CONTAINS
     CALL attach(fid, TRIM(str),    "MHD_PD",  MHD_PD)
     CALL attach(fid, TRIM(str),      "beta",    beta)
     CALL attach(fid, TRIM(str),      "BPAR",    BPAR)
+    CALL attach(fid, TRIM(str),     "PARNL",   PARNL)
+    CALL attach(fid, TRIM(str),  "rho_star",rho_star)
+    CALL attach(fid, TRIM(str),"PARNL_ELEC_ONLY",PARNL_ELEC_ONLY)
     CALL attach(fid, TRIM(str),   "ExBrate", ExBrate)
     CALL attach(fid, TRIM(str),     "ikxZF",   ikxZF)
     CALL attach(fid, TRIM(str),    "ZFrate",  ZFrate)

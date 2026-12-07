@@ -214,7 +214,7 @@ CONTAINS
                         dlnBdz, zeta_arr, theta_arr
     USE futils,          ONLY: creatf, creatg, creatd, closef, putarr, putfile, attach, openf!, putarrnd ! Routine de merde, jamais l'utiliser
     USE array
-    USE model,           ONLY: EM, BPAR
+    USE model,           ONLY: EM, BPAR, PARNL
     USE parallel,        ONLY: my_id, comm0, gather_z, gather_xyz_real
     USE collision,       ONLY: coll_outputinputs
     USE linear_growth,   ONLY: LIN_GROWTH, lin_outputinputs
@@ -305,6 +305,10 @@ CONTAINS
        ENDIF
        IF (write_hf) THEN
         CALL creatd(fidres, rank, dims, "/data/var0d/hflux_x", "Radial part heat flux")
+       ENDIF
+       IF (TRIM(PARNL) .NE. 'none') THEN
+        CALL creatd(fidres, rank, dims, "/data/var0d/parnl_W",    "sum |N|^2 per species (z average, all p, j, kx, ky)")
+        CALL creatd(fidres, rank, dims, "/data/var0d/parnl_dWdt", "d/dt of sum |N|^2 per species by the parallel nonlinearity")
        ENDIF
        IF (use_adaptive_dt) THEN
         CALL creatd(fidres, rank, dims, "/data/var0d/dt",       "Time step that produced the state")
@@ -489,6 +493,8 @@ CONTAINS
     USE processing
     USE linear_growth, ONLY: LIN_GROWTH, gamma_ky, omega_ky, lin_lnscale
     USE adaptive_dt,   ONLY: use_adaptive_dt, dt_est, omega_nl
+    USE model,         ONLY: PARNL
+    USE nonlinear,     ONLY: compute_parnl_budget, parnl_W, parnl_dWdt
     IMPLICIT NONE
     ! Time measurement data
     CALL append(fidres, "/profiler/Tc_rhs",       REAL(chrono_mrhs%ttot,dp),ionode=0)
@@ -523,6 +529,13 @@ CONTAINS
     IF (write_hf) THEN
       CALL compute_radial_heatflux
       CALL append(fidres, "/data/var0d/hflux_x",REAL(hflux_x,dp),ionode=0)
+    ENDIF
+    ! Budget of the parallel nonlinearity in sum |N|^2 of each species (one
+    ! more evaluation of the term per 0d output)
+    IF (TRIM(PARNL) .NE. 'none') THEN
+      CALL compute_parnl_budget
+      CALL append(fidres, "/data/var0d/parnl_W",   REAL(parnl_W,dp),   ionode=0)
+      CALL append(fidres, "/data/var0d/parnl_dWdt",REAL(parnl_dWdt,dp),ionode=0)
     ENDIF
     ! Adaptive time step data (dt is the one that produced this state, the
     ! limit and CFL frequency those of the state the step started from)

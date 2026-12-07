@@ -209,170 +209,258 @@ CONTAINS
   END SUBROUTINE gather_z
 
   !!!! Gather a field in spatial coordinates on rank 0 !!!!!
+   !!!!! Gather distributed fields on rank 0 !!!!!
+  ! Every gather below uses one MPI_Gatherv per distributed dimension: each
+  ! rank sends its whole local block, the stage root unpacks the blocks (they
+  ! arrive concatenated, each in column-major order) into the layout of the
+  ! next stage, and the last stage lands directly in field_tot because z is
+  ! the slowest index.
+
+  !!!!! (ky,kx,z) complex field, distributed in ky and z !!!!!
   SUBROUTINE gather_xyz(field_loc,field_tot,nky_loc,nky_tot,nkx_tot,nz_loc,nz_tot)
     IMPLICIT NONE
     INTEGER, INTENT(IN) :: nky_loc,nky_tot,nkx_tot,nz_loc,nz_tot
-    COMPLEX(xp), DIMENSION(:,:,:), INTENT(IN)  :: field_loc
-    COMPLEX(xp), DIMENSION(:,:,:), INTENT(OUT) :: field_tot
-    COMPLEX(xp), DIMENSION(nky_tot,nz_loc) :: buffer_yt_zl !full  y, local z
-    COMPLEX(xp), DIMENSION(nky_tot,nz_tot) :: buffer_yt_zt !full  y, full  z
-    COMPLEX(xp), DIMENSION(nky_loc):: buffer_yl_zc !local y, constant z
-    COMPLEX(xp), DIMENSION(nky_tot):: buffer_yt_zc !full  y, constant z
-    INTEGER :: snd_y, snd_z, root_p, root_z, root_ky, ix, iz
-
-    snd_y  = nky_loc    ! Number of points to send along y (per z)
-    snd_z  = nky_tot*nz_loc ! Number of points to send along z (full y)
+    COMPLEX(xp), DIMENSION(:,:,:), INTENT(IN)  :: field_loc ! (nky_loc,nkx_tot,nz_loc)
+    COMPLEX(xp), DIMENSION(:,:,:), INTENT(OUT) :: field_tot ! (nky_tot,nkx_tot,nz_tot) on rank 0
+    COMPLEX(xp), DIMENSION(:),     ALLOCATABLE :: sendbuf, recv_y
+    COMPLEX(xp), DIMENSION(:,:,:), ALLOCATABLE :: buff_yt_zl ! (nky_tot,nkx_tot,nz_loc) on the ky roots
+    INTEGER, DIMENSION(num_procs_ky) :: cnt_y, dsp_cy
+    INTEGER, DIMENSION(num_procs_z)  :: cnt_z, dsp_cz
+    INTEGER :: i_, k_, iy, ix, iz, root_p, root_z, root_ky
     root_p = 0; root_z = 0; root_ky = 0
-    IF(rank_p .EQ. root_p) THEN
-      DO ix = 1,nkx_tot
-        DO iz = 1,nz_loc
-          ! fill a buffer to contain a slice of data at constant kx and z
-          buffer_yl_zc(1:nky_loc) = field_loc(1:nky_loc,ix,iz)
-          CALL MPI_GATHERV(buffer_yl_zc, snd_y,        mpi_xp_c, &
-                           buffer_yt_zc, rcv_y, dsp_y, mpi_xp_c, &
-                           root_ky, comm_ky, ierr)
-          buffer_yt_zl(1:nky_tot,iz) = buffer_yt_zc(1:nky_tot)
+    IF(rank_p .NE. root_p) RETURN
+    !---- stage 1: along ky, every rank sends its local block
+    ALLOCATE(sendbuf(nky_loc*nkx_tot*nz_loc))
+    sendbuf = RESHAPE(field_loc(1:nky_loc,1:nkx_tot,1:nz_loc), SHAPE(sendbuf))
+    cnt_y  = rcv_y*nkx_tot*nz_loc
+    dsp_cy = dsp_y*nkx_tot*nz_loc
+    IF(rank_ky .EQ. root_ky) THEN
+      ALLOCATE(recv_y(nky_tot*nkx_tot*nz_loc))
+    ELSE
+      ALLOCATE(recv_y(1))
+    ENDIF
+    CALL MPI_GATHERV(sendbuf, nky_loc*nkx_tot*nz_loc, mpi_xp_c, &
+                     recv_y, cnt_y, dsp_cy,           mpi_xp_c, root_ky, comm_ky, ierr)
+    IF(rank_ky .NE. root_ky) RETURN
+    !---- unpack: block i_ is (rcv_y(i_),nkx_tot,nz_loc), ky rows dsp_y(i_)+1..
+    ALLOCATE(buff_yt_zl(nky_tot,nkx_tot,nz_loc))
+    DO i_ = 1,num_procs_ky
+      k_ = dsp_cy(i_)
+      DO iz = 1,nz_loc
+        DO ix = 1,nkx_tot
+          DO iy = 1,rcv_y(i_)
+            k_ = k_ + 1
+            buff_yt_zl(dsp_y(i_)+iy,ix,iz) = recv_y(k_)
+          ENDDO
         ENDDO
-        ! send the full line on y contained by root_ky
-        IF(rank_ky .EQ. root_ky) THEN
-          CALL MPI_GATHERV(buffer_yt_zl, snd_z,          mpi_xp_c, &
-                           buffer_yt_zt, rcv_zy, dsp_zy, mpi_xp_c, &
-                           root_z, comm_z, ierr)
-        ENDIF
-        ! ID 0 (the one who output) rebuild the whole array
-        IF(my_id .EQ. 0) &
-          field_tot(1:nky_tot,ix,1:nz_tot) = buffer_yt_zt(1:nky_tot,1:nz_tot)
       ENDDO
+    ENDDO
+    !---- stage 2: along z, the z blocks are contiguous in field_tot
+    cnt_z  = rcv_z*nky_tot*nkx_tot
+    dsp_cz = dsp_z*nky_tot*nkx_tot
+    IF(rank_z .EQ. root_z) THEN
+      CALL MPI_GATHERV(buff_yt_zl, nky_tot*nkx_tot*nz_loc, mpi_xp_c, &
+                       field_tot,  cnt_z, dsp_cz,           mpi_xp_c, root_z, comm_z, ierr)
+    ELSE
+      CALL MPI_GATHERV(buff_yt_zl, nky_tot*nkx_tot*nz_loc, mpi_xp_c, &
+                       buff_yt_zl, cnt_z, dsp_cz,           mpi_xp_c, root_z, comm_z, ierr)
     ENDIF
   END SUBROUTINE gather_xyz
-  
+
+  !!!!! (ky,kx,z) real field, distributed in ky and z !!!!!
   SUBROUTINE gather_xyz_real(field_loc,field_tot,nky_loc,nky_tot,nkx_tot,nz_loc,nz_tot)
     IMPLICIT NONE
     INTEGER, INTENT(IN) :: nky_loc,nky_tot,nkx_tot,nz_loc,nz_tot
-    REAL(xp), DIMENSION(:,:,:), INTENT(IN)  :: field_loc
-    REAL(xp), DIMENSION(:,:,:), INTENT(OUT) :: field_tot
-    REAL(xp), DIMENSION(nky_tot,nz_loc) :: buffer_yt_zl !full  y, local z
-    REAL(xp), DIMENSION(nky_tot,nz_tot) :: buffer_yt_zt !full  y, full  z
-    REAL(xp), DIMENSION(nky_loc):: buffer_yl_zc !local y, constant z
-    REAL(xp), DIMENSION(nky_tot):: buffer_yt_zc !full  y, constant z
-    INTEGER :: snd_y, snd_z, root_p, root_z, root_ky, ix, iz
-
-    snd_y  = nky_loc    ! Number of points to send along y (per z)
-    snd_z  = nky_tot*nz_loc ! Number of points to send along z (full y)
+    REAL(xp), DIMENSION(:,:,:), INTENT(IN)  :: field_loc ! (nky_loc,nkx_tot,nz_loc)
+    REAL(xp), DIMENSION(:,:,:), INTENT(OUT) :: field_tot ! (nky_tot,nkx_tot,nz_tot) on rank 0
+    REAL(xp), DIMENSION(:),     ALLOCATABLE :: sendbuf, recv_y
+    REAL(xp), DIMENSION(:,:,:), ALLOCATABLE :: buff_yt_zl
+    INTEGER, DIMENSION(num_procs_ky) :: cnt_y, dsp_cy
+    INTEGER, DIMENSION(num_procs_z)  :: cnt_z, dsp_cz
+    INTEGER :: i_, k_, iy, ix, iz, root_p, root_z, root_ky
     root_p = 0; root_z = 0; root_ky = 0
-    IF(rank_p .EQ. root_p) THEN
-      DO ix = 1,nkx_tot
-        DO iz = 1,nz_loc
-          ! fill a buffer to contain a slice of data at constant kx and z
-          buffer_yl_zc(1:nky_loc) = field_loc(1:nky_loc,ix,iz)
-          CALL MPI_GATHERV(buffer_yl_zc, snd_y,        mpi_xp_r, &
-                           buffer_yt_zc, rcv_y, dsp_y, mpi_xp_r, &
-                           root_ky, comm_ky, ierr)
-          buffer_yt_zl(1:nky_tot,iz) = buffer_yt_zc(1:nky_tot)
+    IF(rank_p .NE. root_p) RETURN
+    ALLOCATE(sendbuf(nky_loc*nkx_tot*nz_loc))
+    sendbuf = RESHAPE(field_loc(1:nky_loc,1:nkx_tot,1:nz_loc), SHAPE(sendbuf))
+    cnt_y  = rcv_y*nkx_tot*nz_loc
+    dsp_cy = dsp_y*nkx_tot*nz_loc
+    IF(rank_ky .EQ. root_ky) THEN
+      ALLOCATE(recv_y(nky_tot*nkx_tot*nz_loc))
+    ELSE
+      ALLOCATE(recv_y(1))
+    ENDIF
+    CALL MPI_GATHERV(sendbuf, nky_loc*nkx_tot*nz_loc, mpi_xp_r, &
+                     recv_y, cnt_y, dsp_cy,           mpi_xp_r, root_ky, comm_ky, ierr)
+    IF(rank_ky .NE. root_ky) RETURN
+    ALLOCATE(buff_yt_zl(nky_tot,nkx_tot,nz_loc))
+    DO i_ = 1,num_procs_ky
+      k_ = dsp_cy(i_)
+      DO iz = 1,nz_loc
+        DO ix = 1,nkx_tot
+          DO iy = 1,rcv_y(i_)
+            k_ = k_ + 1
+            buff_yt_zl(dsp_y(i_)+iy,ix,iz) = recv_y(k_)
+          ENDDO
         ENDDO
-        ! send the full line on y contained by root_ky
-        IF(rank_ky .EQ. root_ky) THEN
-          CALL MPI_GATHERV(buffer_yt_zl, snd_z,          mpi_xp_r, &
-                           buffer_yt_zt, rcv_zy, dsp_zy, mpi_xp_r, &
-                           root_z, comm_z, ierr)
-        ENDIF
-        ! ID 0 (the one who output) rebuild the whole array
-        IF(my_id .EQ. 0) &
-          field_tot(1:nky_tot,ix,1:nz_tot) = buffer_yt_zt(1:nky_tot,1:nz_tot)
       ENDDO
+    ENDDO
+    cnt_z  = rcv_z*nky_tot*nkx_tot
+    dsp_cz = dsp_z*nky_tot*nkx_tot
+    IF(rank_z .EQ. root_z) THEN
+      CALL MPI_GATHERV(buff_yt_zl, nky_tot*nkx_tot*nz_loc, mpi_xp_r, &
+                       field_tot,  cnt_z, dsp_cz,           mpi_xp_r, root_z, comm_z, ierr)
+    ELSE
+      CALL MPI_GATHERV(buff_yt_zl, nky_tot*nkx_tot*nz_loc, mpi_xp_r, &
+                       buff_yt_zl, cnt_z, dsp_cz,           mpi_xp_r, root_z, comm_z, ierr)
     ENDIF
   END SUBROUTINE gather_xyz_real
 
-  !!!!! Gather a field in kinetic + z coordinates on rank 0 !!!!!
+  !!!!! (a,p,j,z) field, distributed in p and z, held by the ky roots !!!!!
   SUBROUTINE gather_pjz(field_loc,field_tot,na_tot,np_loc,np_tot,nj_tot,nz_loc,nz_tot)
     IMPLICIT NONE
     INTEGER, INTENT(IN) :: na_tot,np_loc,np_tot, nj_tot, nz_loc,nz_tot
-    COMPLEX(xp), DIMENSION(:,:,:,:), INTENT(IN)  :: field_loc
-    COMPLEX(xp), DIMENSION(:,:,:,:), INTENT(OUT) :: field_tot
-    COMPLEX(xp), DIMENSION(np_tot,nz_loc) :: buffer_pt_zl !full  p, local z
-    COMPLEX(xp), DIMENSION(np_tot,nz_tot) :: buffer_pt_zt !full  p, full  z
-    COMPLEX(xp), DIMENSION(np_loc) :: buffer_pl_zc !local p, constant z
-    COMPLEX(xp), DIMENSION(np_tot) :: buffer_pt_zc !full  p, constant z
-    INTEGER :: snd_p, snd_z, root_p, root_z, root_ky, ij, iz, ia
-
-    snd_p  = np_loc    ! Number of points to send along p (per z)
-    snd_z  = np_tot*nz_loc ! Number of points to send along z (full p)
-
+    COMPLEX(xp), DIMENSION(:,:,:,:), INTENT(IN)  :: field_loc ! (na,np_loc,nj,nz_loc)
+    COMPLEX(xp), DIMENSION(:,:,:,:), INTENT(OUT) :: field_tot ! (na,np_tot,nj,nz_tot) on rank 0
+    COMPLEX(xp), DIMENSION(:),       ALLOCATABLE :: sendbuf, recv_p
+    COMPLEX(xp), DIMENSION(:,:,:,:), ALLOCATABLE :: buff_pt_zl ! (na,np_tot,nj,nz_loc) on the p roots
+    INTEGER, DIMENSION(num_procs_p) :: cnt_p, dsp_cp
+    INTEGER, DIMENSION(num_procs_z) :: cnt_z, dsp_cz
+    INTEGER :: i_, k_, ia, ip, ij, iz, root_p, root_z, root_ky
     root_p = 0; root_z = 0; root_ky = 0
-    IF(rank_ky .EQ. root_ky) THEN
-      DO ia= 1,na_tot
+    IF(rank_ky .NE. root_ky) RETURN
+    !---- stage 1: along p
+    ALLOCATE(sendbuf(na_tot*np_loc*nj_tot*nz_loc))
+    sendbuf = RESHAPE(field_loc(1:na_tot,1:np_loc,1:nj_tot,1:nz_loc), SHAPE(sendbuf))
+    cnt_p  = rcv_p*na_tot*nj_tot*nz_loc
+    dsp_cp = dsp_p*na_tot*nj_tot*nz_loc
+    IF(rank_p .EQ. root_p) THEN
+      ALLOCATE(recv_p(na_tot*np_tot*nj_tot*nz_loc))
+    ELSE
+      ALLOCATE(recv_p(1))
+    ENDIF
+    CALL MPI_GATHERV(sendbuf, na_tot*np_loc*nj_tot*nz_loc, mpi_xp_c, &
+                     recv_p, cnt_p, dsp_cp,                mpi_xp_c, root_p, comm_p, ierr)
+    IF(rank_p .NE. root_p) RETURN
+    !---- unpack: block i_ is (na,rcv_p(i_),nj,nz_loc), p rows dsp_p(i_)+1..
+    ALLOCATE(buff_pt_zl(na_tot,np_tot,nj_tot,nz_loc))
+    DO i_ = 1,num_procs_p
+      k_ = dsp_cp(i_)
+      DO iz = 1,nz_loc
         DO ij = 1,nj_tot
-          DO iz = 1,nz_loc
-            ! fill a buffer to contain a slice of data at constant j and z
-            buffer_pl_zc(1:np_loc) = field_loc(ia,1:np_loc,ij,iz)
-            CALL MPI_GATHERV(buffer_pl_zc, snd_p,        mpi_xp_c, &
-                            buffer_pt_zc, rcv_p, dsp_p, mpi_xp_c, &
-                            root_p, comm_p, ierr)
-            buffer_pt_zl(1:np_tot,iz) = buffer_pt_zc(1:np_tot)
+          DO ip = 1,rcv_p(i_)
+            DO ia = 1,na_tot
+              k_ = k_ + 1
+              buff_pt_zl(ia,dsp_p(i_)+ip,ij,iz) = recv_p(k_)
+            ENDDO
           ENDDO
-          ! send the full line on y contained by root_p
-          IF(rank_p .EQ. root_p) THEN
-            CALL MPI_GATHERV(buffer_pt_zl, snd_z,         mpi_xp_c, &
-                            buffer_pt_zt, rcv_zp, dsp_zp, mpi_xp_c, &
-                            root_z, comm_z, ierr)
-          ENDIF
-          ! ID 0 (the one who output) rebuild the whole array
-          IF(my_id .EQ. 0) &
-            field_tot(ia,1:np_tot,ij,1:nz_tot) = buffer_pt_zt(1:np_tot,1:nz_tot)
         ENDDO
       ENDDO
+    ENDDO
+    !---- stage 2: along z
+    cnt_z  = rcv_z*na_tot*np_tot*nj_tot
+    dsp_cz = dsp_z*na_tot*np_tot*nj_tot
+    IF(rank_z .EQ. root_z) THEN
+      CALL MPI_GATHERV(buff_pt_zl, na_tot*np_tot*nj_tot*nz_loc, mpi_xp_c, &
+                       field_tot,  cnt_z, dsp_cz,               mpi_xp_c, root_z, comm_z, ierr)
+    ELSE
+      CALL MPI_GATHERV(buff_pt_zl, na_tot*np_tot*nj_tot*nz_loc, mpi_xp_c, &
+                       buff_pt_zl, cnt_z, dsp_cz,               mpi_xp_c, root_z, comm_z, ierr)
     ENDIF
   END SUBROUTINE gather_pjz
 
-  !!!!! Gather a field in kinetic + spatial coordinates on rank 0 !!!!!
+  !!!!! (a,p,j,ky,kx,z) field, distributed in p, ky and z !!!!!
   SUBROUTINE gather_pjxyz(field_loc,field_tot,na_tot,np_loc,np_tot,nj_tot,nky_loc,nky_tot,nkx_tot,nz_loc,nz_tot)
     IMPLICIT NONE
     INTEGER, INTENT(IN) :: na_tot,np_loc,np_tot,nj_tot,nky_loc,nky_tot,nkx_tot,nz_loc,nz_tot
-    COMPLEX(xp), DIMENSION(:,:,:,:,:,:), INTENT(IN)  :: field_loc
-    COMPLEX(xp), DIMENSION(:,:,:,:,:,:), INTENT(OUT) :: field_tot
-    COMPLEX(xp), DIMENSION(np_tot,nky_tot,nz_loc) :: buffer_pt_yt_zl ! full p,     full y, local    z
-    COMPLEX(xp), DIMENSION(np_tot,nky_tot,nz_tot) :: buffer_pt_yt_zt ! full p,     full y, full     z
-    COMPLEX(xp), DIMENSION(np_tot,nky_loc) :: buffer_pt_yl_zc     ! full p,    local y, constant z
-    COMPLEX(xp), DIMENSION(np_tot,nky_tot) :: buffer_pt_yt_zc     ! full p,     full y, constant z
-    COMPLEX(xp), DIMENSION(np_loc)       :: buffer_pl_cy_zc     !local p, constant y, constant z
-    COMPLEX(xp), DIMENSION(np_tot)       :: buffer_pt_cy_zc     ! full p, constant y, constant z
-    INTEGER :: snd_p, snd_y, snd_z, root_p, root_z, root_ky, iy, ix, iz, ij, ia
-    snd_p  = np_loc                ! Number of points to send along p (per z,y)
-    snd_y  = np_tot*nky_loc        ! Number of points to send along y (per z, full p)
-    snd_z  = np_tot*nky_tot*nz_loc ! Number of points to send along z (full y, full p)
+    COMPLEX(xp), DIMENSION(:,:,:,:,:,:), INTENT(IN)  :: field_loc ! (na,np_loc,nj,nky_loc,nkx_tot,nz_loc)
+    COMPLEX(xp), DIMENSION(:,:,:,:,:,:), INTENT(OUT) :: field_tot ! (na,np_tot,nj,nky_tot,nkx_tot,nz_tot) on rank 0
+    COMPLEX(xp), DIMENSION(:),           ALLOCATABLE :: sendbuf, recv_p, recv_y
+    COMPLEX(xp), DIMENSION(:,:,:,:,:,:), ALLOCATABLE :: buff_pt    ! (na,np_tot,nj,nky_loc,nkx_tot,nz_loc) p roots
+    COMPLEX(xp), DIMENSION(:,:,:,:,:,:), ALLOCATABLE :: buff_pt_yt ! (na,np_tot,nj,nky_tot,nkx_tot,nz_loc) ky roots
+    INTEGER, DIMENSION(num_procs_p)  :: cnt_p, dsp_cp
+    INTEGER, DIMENSION(num_procs_ky) :: cnt_y, dsp_cy
+    INTEGER, DIMENSION(num_procs_z)  :: cnt_z, dsp_cz
+    INTEGER :: i_, k_, ia, ip, ij, iy, ix, iz, nblk, root_p, root_z, root_ky
     root_p = 0; root_z = 0; root_ky = 0
-    a: DO ia= 1,na_tot
-      j: DO ij = 1,nj_tot
-        x: DO ix = 1,nkx_tot
-          z: DO iz = 1,nz_loc
-            y: DO iy = 1,nky_loc
-              ! fill a buffer to contain a slice of p data at constant j, ky, kx and z
-              buffer_pl_cy_zc(1:np_loc) = field_loc(ia,1:np_loc,ij,iy,ix,iz)
-              CALL MPI_GATHERV(buffer_pl_cy_zc, snd_p,       mpi_xp_c, &
-                              buffer_pt_cy_zc, rcv_p, dsp_p, mpi_xp_c, &
-                              root_p, comm_p, ierr)
-              buffer_pt_yl_zc(1:np_tot,iy) = buffer_pt_cy_zc(1:np_tot)
-            ENDDO y
-            ! send the full line on p contained by root_p
-            IF(rank_p .EQ. 0) THEN
-              CALL MPI_GATHERV(buffer_pt_yl_zc, snd_y,         mpi_xp_c, &
-                              buffer_pt_yt_zc, rcv_yp, dsp_yp, mpi_xp_c, &
-                              root_ky, comm_ky, ierr)
-              buffer_pt_yt_zl(1:np_tot,1:nky_tot,iz) = buffer_pt_yt_zc(1:np_tot,1:nky_tot)
-            ENDIF
-          ENDDO z
-          ! send the full line on y contained by root_kyas
-          IF(rank_ky .EQ. 0) THEN
-            CALL MPI_GATHERV(buffer_pt_yt_zl, snd_z,           mpi_xp_c, &
-                            buffer_pt_yt_zt, rcv_zyp, dsp_zyp, mpi_xp_c, &
-                            root_z, comm_z, ierr)
-          ENDIF
-          ! ID 0 (the one who ouptut) rebuild the whole array
-          IF(my_id .EQ. 0) &
-            field_tot(ia,1:np_tot,ij,1:nky_tot,ix,1:nz_tot) = buffer_pt_yt_zt(1:np_tot,1:nky_tot,1:nz_tot)
-        ENDDO x
-      ENDDO j
-    ENDDO a
+    !---- stage 1: along p, every rank sends its local block
+    nblk = na_tot*nj_tot*nky_loc*nkx_tot*nz_loc ! elements per p index
+    ALLOCATE(sendbuf(np_loc*nblk))
+    sendbuf = RESHAPE(field_loc(1:na_tot,1:np_loc,1:nj_tot,1:nky_loc,1:nkx_tot,1:nz_loc), SHAPE(sendbuf))
+    cnt_p  = rcv_p*nblk
+    dsp_cp = dsp_p*nblk
+    IF(rank_p .EQ. root_p) THEN
+      ALLOCATE(recv_p(np_tot*nblk))
+    ELSE
+      ALLOCATE(recv_p(1))
+    ENDIF
+    CALL MPI_GATHERV(sendbuf, np_loc*nblk,   mpi_xp_c, &
+                     recv_p, cnt_p, dsp_cp, mpi_xp_c, root_p, comm_p, ierr)
+    DEALLOCATE(sendbuf)
+    IF(rank_p .NE. root_p) RETURN
+    !---- unpack: block i_ is (na,rcv_p(i_),nj,nky_loc,nkx_tot,nz_loc), p rows dsp_p(i_)+1..
+    ALLOCATE(buff_pt(na_tot,np_tot,nj_tot,nky_loc,nkx_tot,nz_loc))
+    DO i_ = 1,num_procs_p
+      k_ = dsp_cp(i_)
+      DO iz = 1,nz_loc
+        DO ix = 1,nkx_tot
+          DO iy = 1,nky_loc
+            DO ij = 1,nj_tot
+              DO ip = 1,rcv_p(i_)
+                DO ia = 1,na_tot
+                  k_ = k_ + 1
+                  buff_pt(ia,dsp_p(i_)+ip,ij,iy,ix,iz) = recv_p(k_)
+                ENDDO
+              ENDDO
+            ENDDO
+          ENDDO
+        ENDDO
+      ENDDO
+    ENDDO
+    DEALLOCATE(recv_p)
+    !---- stage 2: along ky
+    nblk = na_tot*np_tot*nj_tot*nkx_tot*nz_loc ! elements per ky index
+    cnt_y  = rcv_y*nblk
+    dsp_cy = dsp_y*nblk
+    IF(rank_ky .EQ. root_ky) THEN
+      ALLOCATE(recv_y(nky_tot*nblk))
+    ELSE
+      ALLOCATE(recv_y(1))
+    ENDIF
+    CALL MPI_GATHERV(buff_pt, nky_loc*nblk,  mpi_xp_c, &
+                     recv_y, cnt_y, dsp_cy, mpi_xp_c, root_ky, comm_ky, ierr)
+    DEALLOCATE(buff_pt)
+    IF(rank_ky .NE. root_ky) RETURN
+    !---- unpack: block i_ is (na,np_tot,nj,rcv_y(i_),nkx_tot,nz_loc), ky rows dsp_y(i_)+1..
+    ALLOCATE(buff_pt_yt(na_tot,np_tot,nj_tot,nky_tot,nkx_tot,nz_loc))
+    DO i_ = 1,num_procs_ky
+      k_ = dsp_cy(i_)
+      DO iz = 1,nz_loc
+        DO ix = 1,nkx_tot
+          DO iy = 1,rcv_y(i_)
+            DO ij = 1,nj_tot
+              DO ip = 1,np_tot
+                DO ia = 1,na_tot
+                  k_ = k_ + 1
+                  buff_pt_yt(ia,ip,ij,dsp_y(i_)+iy,ix,iz) = recv_y(k_)
+                ENDDO
+              ENDDO
+            ENDDO
+          ENDDO
+        ENDDO
+      ENDDO
+    ENDDO
+    DEALLOCATE(recv_y)
+    !---- stage 3: along z, contiguous in field_tot
+    nblk = na_tot*np_tot*nj_tot*nky_tot*nkx_tot ! elements per z index
+    cnt_z  = rcv_z*nblk
+    dsp_cz = dsp_z*nblk
+    IF(rank_z .EQ. root_z) THEN
+      CALL MPI_GATHERV(buff_pt_yt, nz_loc*nblk,   mpi_xp_c, &
+                       field_tot,  cnt_z, dsp_cz, mpi_xp_c, root_z, comm_z, ierr)
+    ELSE
+      CALL MPI_GATHERV(buff_pt_yt, nz_loc*nblk,   mpi_xp_c, &
+                       buff_pt_yt, cnt_z, dsp_cz, mpi_xp_c, root_z, comm_z, ierr)
+    ENDIF
   END SUBROUTINE gather_pjxyz
 
   !!!!! This is a manual way to do MPI_BCAST !!!!!!!!!!!

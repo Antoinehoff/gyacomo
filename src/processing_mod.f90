@@ -14,10 +14,10 @@ MODULE processing
    USE array,            ONLY : kernel, kernel_dB, nadiab_moments, &
       ddz_napj, ddzND_Napj, interp_napj,&
       dens, upar, uper, Tpar, Tper, temp
-   USE geometry,         ONLY: Jacobian, iInt_Jacobian
+   USE geometry,         ONLY: Jacobian, iInt_Jacobian, hatB, dlnBdz
    USE time_integration, ONLY: moment_tlevel
    USE calculus,         ONLY: simpson_rule_z, grad_z, grad_z_5D, grad_z2, grad_z4, grad_z4_5D, grad_z2_5D, interp_z
-   USE model,            ONLY: EM, beta, BPAR, HDz_h, N_HDz
+   USE model,            ONLY: EM, beta, BPAR, HDz_h, N_HDz, CONS_DZ
    USE species,          ONLY: tau,q_tau,tau_q,q_o_sqrt_tau_sigma,sqrt_tau_o_sigma
    USE parallel,         ONLY: num_procs_ky, rank_ky, comm_ky
    USE mpi
@@ -26,6 +26,11 @@ MODULE processing
    REAL(xp), PUBLIC, ALLOCATABLE, DIMENSION(:), PROTECTED :: pflux_x, gflux_x
    REAL(xp), PUBLIC, ALLOCATABLE, DIMENSION(:), PROTECTED :: hflux_x
    INTEGER :: ierr
+   ! Weights of the free energy conserving z derivative (CONS_DZ), see compute_gradients_z
+   REAL(xp), ALLOCATABLE, DIMENSION(:) :: cdz_inv_sqrtB   ! 1/sqrt(hatB), z ghosts included
+   REAL(xp), ALLOCATABLE, DIMENSION(:) :: cdz_sqrtB       ! sqrt(hatB), interior points
+   REAL(xp), ALLOCATABLE, DIMENSION(:) :: cdz_half_dlnBdz ! dlnBdz/2,   interior points
+   COMPLEX(xp), ALLOCATABLE, DIMENSION(:,:,:,:,:,:) :: cdz_scaled ! nadiab_moments/sqrt(hatB), collocated fast path
    PUBLIC :: init_process
    PUBLIC :: compute_nadiab_moments, compute_gradients_z, compute_interp_z
    PUBLIC :: compute_density, compute_upar, compute_uperp
@@ -86,15 +91,48 @@ CONTAINS
    END SUBROUTINE compute_nadiab_moments
 
    ! ! z grid gradients
+   !
+   ! Parallel streaming and mirror force must cancel in the free energy budget:
+   ! with w = J gradz_coeff = 1/hatB, sum_z w n^p* dz n^{p+1} + c.c. has to be
+   ! minus sum_z w dlnBdz n^p* n^{p+1}, the on-site term the mirror and trapping
+   ! coefficients leave. A centred difference gives that only for parallel
+   ! scales it resolves: near the grid scale the product rule fails, the two no
+   ! longer cancel and the linear operator, though it has no drive, grows modes
+   ! (seen at ky = 0 and large kx, where the magnetic drift localises them in z).
+   ! With CONS_DZ the derivative is taken as
+   !   dz n = sqrt(hatB) dz( n/sqrt(hatB) ) + (1/2) dlnBdz n,
+   ! the same operator to the order of the stencil, whose first part is exactly
+   ! antisymmetric in the w weighted sum and whose second part is on-site like
+   ! the mirror term, so the cancellation holds at every parallel wavelength
+   ! (exactly when hatB is periodic along the flux tube). Collocated grid only.
    SUBROUTINE compute_gradients_z
       IMPLICIT NONE
-      INTEGER :: eo, p_int, ia,ip,ij,iky,ikx
+      INTEGER :: eo, p_int, ia,ip,ij,iky,ikx,iz
       COMPLEX(xp), DIMENSION(local_nz+ngz) :: f_in
       COMPLEX(xp), DIMENSION(local_nz)     :: f_out
+   IF(CONS_DZ .AND. (.NOT. ALLOCATED(cdz_sqrtB))) THEN
+      ALLOCATE(cdz_inv_sqrtB(local_nz+ngz), cdz_sqrtB(local_nz), cdz_half_dlnBdz(local_nz))
+      cdz_inv_sqrtB   = 1._xp/SQRT(hatB(:,ieven))
+      cdz_sqrtB       = SQRT(hatB((1+ngz_o2):(local_nz+ngz_o2),ieven))
+      cdz_half_dlnBdz = 0.5_xp*dlnBdz((1+ngz_o2):(local_nz+ngz_o2),ieven)
+   ENDIF
    IF(total_nz .GT. 4 .AND. nzgrid == 1) THEN
       ! Stream through contiguous (species,p,j,ky,kx) planes instead of
       ! gathering and scattering a strided z column for every moment.
-      CALL grad_z_5D(local_nz,ngz,inv_deltaz,nadiab_moments,ddz_napj)
+      ! Same operations, in the same order, as the column loop below.
+      IF (CONS_DZ) THEN
+         IF (.NOT. ALLOCATED(cdz_scaled)) ALLOCATE(cdz_scaled, MOLD=nadiab_moments)
+         DO iz = 1,local_nz+ngz
+            cdz_scaled(:,:,:,:,:,iz) = nadiab_moments(:,:,:,:,:,iz)*cdz_inv_sqrtB(iz)
+         ENDDO
+         CALL grad_z_5D(local_nz,ngz,inv_deltaz,cdz_scaled,ddz_napj)
+         DO iz = 1,local_nz
+            ddz_napj(:,:,:,:,:,iz) = cdz_sqrtB(iz)*ddz_napj(:,:,:,:,:,iz) &
+               + cdz_half_dlnBdz(iz)*nadiab_moments(:,:,:,:,:,iz+ngz_o2)
+         ENDDO
+      ELSE
+         CALL grad_z_5D(local_nz,ngz,inv_deltaz,nadiab_moments,ddz_napj)
+      ENDIF
       IF (HDz_h) THEN
          IF (N_HDz == 2) CALL grad_z2_5D(local_nz,ngz,inv_deltaz,nadiab_moments,ddzND_napj)
          IF (N_HDz == 4) CALL grad_z4_5D(local_nz,ngz,inv_deltaz,nadiab_moments,ddzND_napj)
@@ -115,12 +153,22 @@ CONTAINS
             eo = 0
          ENDIF
          ! Compute z first derivative
-         f_in = nadiab_moments(ia,ip,ij,iky,ikx,:)
-         CALL   grad_z(eo,local_nz,ngz,inv_deltaz,f_in,f_out)
-         ddz_napj(ia,ip,ij,iky,ikx,:) = f_out
+         IF (CONS_DZ) THEN
+            f_in = nadiab_moments(ia,ip,ij,iky,ikx,:)*cdz_inv_sqrtB
+            CALL   grad_z(eo,local_nz,ngz,inv_deltaz,f_in,f_out)
+            ddz_napj(ia,ip,ij,iky,ikx,:) = cdz_sqrtB*f_out &
+               + cdz_half_dlnBdz*nadiab_moments(ia,ip,ij,iky,ikx,(1+ngz_o2):(local_nz+ngz_o2))
+         ELSE
+            f_in = nadiab_moments(ia,ip,ij,iky,ikx,:)
+            CALL   grad_z(eo,local_nz,ngz,inv_deltaz,f_in,f_out)
+            ddz_napj(ia,ip,ij,iky,ikx,:) = f_out
+         ENDIF
          ! Parallel numerical diffusion
-         IF (.NOT. HDz_h) & ! Do we apply diffusion on f or h ?
+         IF (HDz_h) THEN ! Do we apply diffusion on f or h ?
+            f_in = nadiab_moments(ia,ip,ij,iky,ikx,:)
+         ELSE
             f_in = moments(ia,ip,ij,iky,ikx,:,moment_tlevel)
+         ENDIF
          SELECT CASE(N_HDz) ! order of diffusion
          CASE(2)
             CALL  grad_z2(local_nz,ngz,inv_deltaz,f_in,f_out)

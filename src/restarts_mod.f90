@@ -9,8 +9,8 @@ USE grid, ONLY: local_Na,local_Na_offset,local_np,local_np_offset,&
   kyarray_full,kxarray_full,zarray, zarray_full, local_zmin, local_zmax ! for z interp
 USE fields,          ONLY: moments, phi, psi
 !USE time_integration
-USE prec_const,      ONLY : xp,PI
-USE MPI,             ONLY: MPI_COMM_WORLD
+USE prec_const,      ONLY : xp,PI, mpi_xp_c
+USE MPI
 IMPLICIT NONE
 
 CHARACTER(len=256), PUBLIC :: rstfile ! restart result file
@@ -24,7 +24,7 @@ CONTAINS
   !!!!!!! Fill initial moments value using the final state of a previous simulation
   !******************************************************************************!
   SUBROUTINE load_moments
-    USE parallel, ONLY: comm0
+    USE parallel, ONLY: comm0, rank_0, num_procs
     IMPLICIT NONE
     CHARACTER(LEN=50) :: dset_name
     REAL(xp):: time_cp
@@ -32,7 +32,12 @@ CONTAINS
     INTEGER :: n_
     INTEGER :: deltap_cp
     INTEGER :: n0, Np_cp, Nj_cp, Nkx_cp, Nky_cp, Nz_cp, Na_cp
-    INTEGER :: ia,ip,ij,iky,ikx,iz, iacp,ipcp,ijcp,iycp,ixcp, ierr
+    INTEGER :: ia,ip,ij,iky,ikx,iz, ierr
+    INTEGER :: ia0,na_rd, ip0,np_rd, ij0,nj_rd, iy0,nky_rd, ix0,nkx_rd, ir, ncount
+    INTEGER :: myblk(10), blk(10)
+    INTEGER,     DIMENSION(:,:), ALLOCATABLE :: allblk
+    COMPLEX(xp), DIMENSION(:),   ALLOCATABLE :: sendbuf
+    COMPLEX(xp), DIMENSION(:,:,:,:,:,:), ALLOCATABLE :: moments_loc
     INTEGER :: ipi,iji,izi,izg
     REAL(xp), DIMENSION(:), ALLOCATABLE :: ky_cp, kx_cp, z_cp
     REAL(xp):: zi, zj_cp, zjp1_cp
@@ -106,30 +111,61 @@ CONTAINS
     ! Set the cstep, step, time and iframnd variables in basic from the checkpoint
     CALL set_basic_cp(cstep_cp,time_cp,jobnum_cp)
     CALL speak('.. restart from t = '//str(time),1)
-    ! Read state of system from checkpoint file
-    ! Brute force loading: load the full moments and take what is needed (RAM dangerous...)
-    ! (other possibility would be to load all on process 0 and send the slices)
-    CALL allocate_array(moments_cp, 1,Na_cp, 1,Np_cp, 1,Nj_cp, 1,Nky_cp, 1,Nkx_cp, 1,Nz_cp)
-    WRITE(dset_name, "(A, '/', i6.6)") "/data/var5d/moments", n_
-    CALL getarr(fidrst, dset_name, moments_cp)
+    ! Read state of system from checkpoint file.
+    CALL closef(fidrst) ! the collective handle; rank 0 reopens the file alone
+    CALL cp_block(local_na_offset,  local_na,  Na_cp,  ia0, na_rd)
+    CALL cp_block(local_np_offset,  local_np,  Np_cp,  ip0, np_rd)
+    CALL cp_block(local_nj_offset,  local_nj,  Nj_cp,  ij0, nj_rd)
+    CALL cp_block(local_nky_offset, local_nky, Nky_cp, iy0, nky_rd)
+    CALL cp_block(local_nkx_offset, local_nkx, Nkx_cp, ix0, nkx_rd)
+    myblk = (/ia0, na_rd, ip0, np_rd, ij0, nj_rd, iy0, nky_rd, ix0, nkx_rd/)
+    ALLOCATE(allblk(10,num_procs))
+    CALL MPI_GATHER(myblk, 10, MPI_INTEGER, allblk, 10, MPI_INTEGER, 0, comm0, ierr)
+    CALL allocate_array(moments_loc, 1,na_rd, 1,np_rd, 1,nj_rd, 1,nky_rd, 1,nkx_rd, 1,Nz_cp)
+    IF (rank_0 .EQ. 0) THEN
+#ifdef SINGLE_PRECISION
+      CALL openf(rstfile, fidrst, mode='r')
+#else
+      CALL openf(rstfile, fidrst, mode='r', real_prec='d')
+#endif
+      CALL allocate_array(moments_cp, 1,Na_cp, 1,Np_cp, 1,Nj_cp, 1,Nky_cp, 1,Nkx_cp, 1,Nz_cp)
+      CALL getarr(fidrst, dset_name, moments_cp)
+      CALL closef(fidrst)
+      DO ir = 0,num_procs-1
+        blk    = allblk(:,ir+1)
+        ncount = blk(2)*blk(4)*blk(6)*blk(8)*blk(10)*Nz_cp
+        IF (ncount .EQ. 0) CYCLE
+        IF (ir .EQ. 0) THEN
+          moments_loc = moments_cp(blk(1)+1:blk(1)+blk(2), blk(3)+1:blk(3)+blk(4), &
+                                   blk(5)+1:blk(5)+blk(6), blk(7)+1:blk(7)+blk(8), &
+                                   blk(9)+1:blk(9)+blk(10), :)
+        ELSE
+          ALLOCATE(sendbuf(ncount))
+          sendbuf = RESHAPE(moments_cp(blk(1)+1:blk(1)+blk(2), blk(3)+1:blk(3)+blk(4), &
+                                       blk(5)+1:blk(5)+blk(6), blk(7)+1:blk(7)+blk(8), &
+                                       blk(9)+1:blk(9)+blk(10), :), (/ncount/))
+          CALL MPI_SEND(sendbuf, ncount, mpi_xp_c, ir, 0, comm0, ierr)
+          DEALLOCATE(sendbuf)
+        ENDIF
+      ENDDO
+      DEALLOCATE(moments_cp)
+    ELSEIF (SIZE(moments_loc) .GT. 0) THEN
+      CALL MPI_RECV(moments_loc, SIZE(moments_loc), mpi_xp_c, 0, 0, comm0, MPI_STATUS_IGNORE, ierr)
+    ENDIF
+    DEALLOCATE(allblk)
     moments     = 0._xp;
     x: DO ikx=1,local_nkx
-    ixcp = ikx+local_nkx_offset
       y: DO iky=1,local_nky
-      iycp = iky + local_nky_offset
         j: DO ij=1,local_nj
-        ijcp = ij + local_nj_offset
         iji  = ij + ngj/2
           p: DO ip=1,local_np
-          ipcp = ip + local_np_offset
           ipi  = ip + ngp/2
             a: DO ia=1,local_na
-            iacp = ia + local_na_offset
               z: DO iz = 1,local_nz
               izi     = iz + ngz/2           ! local interior index (for ghosted arrays)
               izg     = iz + local_nz_offset ! global index
               ! Checks that data exists (allows to extend the arrays if needed)
-              IF((iacp.LE.Na_cp).AND.(ipcp.LE.Np_cp).AND.(ijcp.LE.Nj_cp).AND.(iycp.LE.Nky_cp).AND.(ixcp.LE.Nkx_cp)) THEN
+              IF((ia.LE.na_rd).AND.(ip.LE.np_rd).AND.(ij.LE.nj_rd).AND.(iky.LE.nky_rd).AND.(ikx.LE.nkx_rd)) THEN
                   IF(Nz_cp .GT. 1) THEN ! interpolate
                     zi      = zarray(izi,ieven)           ! position (=zarray_full(izg))
                     ! Bracketing nodes of the stretched checkpoint grid. The
@@ -140,10 +176,10 @@ CONTAINS
                     zjp1_cp = z_cp_stretched(jz_cp+1)
                     zerotoone = (zi - zj_cp)/(zjp1_cp-zj_cp) ! weight for interpolation
                     moments(ia,ipi,iji,iky,ikx,izi,:) = &
-                    (1._xp-zerotoone) *moments_cp(iacp,ipcp,ijcp,iycp,ixcp,jz_cp)&
-                    +       zerotoone *moments_cp(iacp,ipcp,ijcp,iycp,ixcp,jz_cp_p1)
+                    (1._xp-zerotoone) *moments_loc(ia,ip,ij,iky,ikx,jz_cp)&
+                    +       zerotoone *moments_loc(ia,ip,ij,iky,ikx,jz_cp_p1)
                   ELSE ! copy on all planes
-                    moments(ia,ipi,iji,iky,ikx,izi,:) = moments_cp(iacp,ipcp,ijcp,iycp,ixcp,1)
+                    moments(ia,ipi,iji,iky,ikx,izi,:) = moments_loc(ia,ip,ij,iky,ikx,1)
                   ENDIF
                 ELSE
                   moments(ia,ipi,iji,iky,ikx,izi,:) = 0._xp
@@ -154,15 +190,24 @@ CONTAINS
         ENDDO j
       ENDDO y
     ENDDO x
-    !! deallocate the full moment variable
-    DEALLOCATE(moments_cp)
-    CALL closef(fidrst)
+    !! deallocate the local block of the checkpoint
+    DEALLOCATE(moments_loc)
     CALL speak("Reading from restart file "//TRIM(rstfile)//" completed!",1)
     CALL mpi_barrier(MPI_COMM_WORLD, ierr)
     ! stop time measurement
     CALL cpu_time(timer_tot_2)
     CALL speak('** Total load time : '// str(timer_tot_2 - timer_tot_1)//' **',1)
   END SUBROUTINE load_moments
+  !******************************************************************************!
+  !> Block of the checkpoint array this rank needs along one dimension: its
+  !! local range cut at the checkpoint size, as a 0-based offset and a count
+  !! (0 when the rank lies entirely beyond the checkpoint).
+  SUBROUTINE cp_block(offset, nloc, ncp, i0, nrd)
+    INTEGER, INTENT(IN)  :: offset, nloc, ncp
+    INTEGER, INTENT(OUT) :: i0, nrd
+    i0  = offset
+    nrd = MAX(0, MIN(offset+nloc, ncp) - offset)
+  END SUBROUTINE cp_block
   !******************************************************************************!
   ! Auxiliary routine
   SUBROUTINE z_grid_mapping(Nz_new,Nz_cp,zarray_new,z_idx_mapping, z_cp_stretched)
