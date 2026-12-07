@@ -34,8 +34,7 @@ for i, k_N in enumerate(k_N_values):
     sim = GyacomoSimulation(run_dir=run_dir, jobnum=0)
     
     # Set base parameters
-    sim.params['BASIC']['tmax'] = 10.0
-    sim.params['BASIC']['dt'] = 0.001
+    sim.params['TIME_STEPPING']['t_end'] = 10.0   # adaptive time step (no dt)
     
     # Grid
     sim.params['GRID']['Nx'] = 2

@@ -53,6 +53,16 @@ SUBROUTINE stepon
         CALL advance_moments
       CALL stop_chrono(chrono_advf)
 
+      ! Filters of N_n+1 (2/3 rule of nonlinear runs, kx symmetry), before its
+      ! closure, ghosts and fields: the z ghosts of a kept mode are copied
+      ! (parallel boundary) from another kx, which may be one the filter
+      ! zeroes, so filtering afterwards would leave them, and the fields,
+      ! those of the unfiltered state (and a restart from the filtered state
+      ! would not reproduce the run)
+      CALL start_chrono(chrono_chck)
+        CALL filter_moments
+      CALL stop_chrono(chrono_chck)
+
       ! Closure, ghosts, fields and EM ghosts of N_n+1
       CALL close_and_solve_fields
 
@@ -77,19 +87,26 @@ SUBROUTINE stepon
 
 CONTAINS
 
+   !> The filters of the state just advanced (moment_tlevel): the 2/3 rule
+   !! of nonlinear runs and the kx symmetry of FORCE_SYMMETRY. Called before
+   !! close_and_solve_fields, so that closure, ghosts and fields are those of
+   !! the filtered state.
+   SUBROUTINE filter_moments
+      USE model, ONLY: LINEARITY, FORCE_SYMMETRY
+      IMPLICIT NONE
+      IF(LINEARITY .NE. 'linear') CALL anti_aliasing    ! ensure 0 mode for 2/3 rule
+      IF(FORCE_SYMMETRY)          CALL enforce_symmetry ! Enforcing symmetry on kx = 0 (looks useless)
+   END SUBROUTINE filter_moments
+
    SUBROUTINE checkfield_all ! Check all the fields for inf or nan
       USE utility,ONLY: is_nan, is_inf
       USE fields, ONLY: phi
       USE basic,  ONLY: nlend
       USE MPI
-      USE model,            ONLY: LINEARITY, FORCE_SYMMETRY
       IMPLICIT NONE
       LOGICAL :: checkf_, mlend
       REAL(sp):: sum_
       INTEGER :: ierr
-      ! filtering
-      IF(LINEARITY .NE. 'linear') CALL anti_aliasing    ! ensure 0 mode for 2/3 rule
-      IF(FORCE_SYMMETRY)          CALL enforce_symmetry ! Enforcing symmetry on kx = 0 (looks useless)
 
       mlend=.FALSE.
       IF(.NOT.nlend) THEN

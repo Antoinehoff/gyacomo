@@ -180,8 +180,8 @@ CONTAINS
     WRITE(unit,'(A)') 'usage: gyacomo [-i FILE] [-r N|last] [--dp N] [--dy N] [--dz N] [-h] [--version]'
     WRITE(unit,'(A)') ''
     WRITE(unit,'(A)') '  -i, --input FILE   input namelist file (default: params.in, else fort.90)'
-    WRITE(unit,'(A)') '  -r, --restart N    restart from <output_dir>/<sim_name>-moments_<N>.h5'
-    WRITE(unit,'(A)') '                     ("last" = the highest existing frame; needs output_style = ''split'')'
+    WRITE(unit,'(A)') '  -r, --restart N    restart from frame N: <output_dir>/<sim_name>-<species>_<N>.h5'
+    WRITE(unit,'(A)') '                     of every species ("last" = the highest existing frame)'
     WRITE(unit,'(A)') '  --dp N             MPI processes along p   (default 1)'
     WRITE(unit,'(A)') '  --dy N             MPI processes along ky  (default num_procs/(dp*dz))'
     WRITE(unit,'(A)') '  --dz N             MPI processes along z   (default 1)'
@@ -196,6 +196,7 @@ CONTAINS
     INTEGER, INTENT(IN) :: unit
     INCLUDE 'srcinfo/srcinfo.h'
     WRITE(unit,'(A)') 'gyacomo '//TRIM(VERSION)
+    WRITE(unit,'(A)') '  commit    : '//TRIM(COMMIT)
     WRITE(unit,'(A)') '  branch    : '//TRIM(BRANCH)
     WRITE(unit,'(A)') '  builddate : '//TRIM(EXECDATE)
     WRITE(unit,'(A)') '  host      : '//TRIM(HOST)

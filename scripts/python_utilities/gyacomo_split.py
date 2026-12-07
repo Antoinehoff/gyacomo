@@ -1,24 +1,40 @@
-"""Reader of the split GYACOMO output (output_style = 'split').
+"""Reader of the GYACOMO output folder (Gkeyll-style files, one per species).
 
-A split run writes, in its output directory (output_dir, default 'outputs'):
+A run writes, in its output directory (output_dir, default 'outputs'):
 
-    <sim>-header_<jobnum>.h5      input parameters, grids, metric (one per restart)
-    <sim>-<quantity>_<frame>.h5   one quantity of one 2d/3d frame (legacy Gkeyll
-                                  HDF5 layout: /StructGridField, /StructGrid, /timeData)
-    <sim>-moments_<frame>.h5      5d moments = restart checkpoint
-    <sim>-<series>.h5             a time series (/DataStruct/timeMesh, /DataStruct/data)
+    <sim>-header_<jobnum>.h5        input parameters, grids, metric (one per restart)
+    <sim>-geometry.h5               z-dependent geometry
+    <sim>-field_<frame>.h5          phi (also apar = psi, dbpar = delta B_par)
+    <sim>-<sp>_<frame>.h5           phase-space state N_<sp>^pj = restart checkpoint
+    <sim>-<sp>_<Mom>_<frame>.h5     a gk moment of species sp (M0, M1, M2par, ...,
+                                    BiMaxwellianMoments, ...; &SPECIES diag_moments_)
+    <sim>-<sp>_Napjz_<frame>.h5     |N^pj|^2 spectrum per z
+    <sim>-obmp_field_<frame>.h5,    the 2d frames (outboard midplane, z = 0)
+    <sim>-<sp>_obmp_<Mom>_<frame>.h5
+    <sim>-<sp>_hflux_x.h5, ...      per-species time series
+    <sim>-dt.h5, lin_gamma, ...     other time series
 
-The frame and series files can be read while the simulation runs: frames are
-renamed into place once complete, and series files are closed between flushes.
+Frames are legacy Gkeyll HDF5 frames (/StructGridField, /StructGrid,
+/timeData), series /DataStruct/timeMesh and /DataStruct/data. The files can be
+read while the simulation runs: frames are renamed into place once complete
+and series files are closed between flushes.
 
 This module returns the arrays in the layout of the old single outputs_XX.h5
-(as h5py shows them), so that code written for that file works unchanged:
+(as h5py shows them), the species stacked on the last axis, so that code
+written for that file keeps working:
 
     run = SplitRun('outputs')
-    t, q = run.series('hflux_x')          # q[nt, Na]
-    t, phi = run.frame('phi', 3)          # phi[z, kx, ky], kx in FFT order as before
-    t, p2d = run.frame('phi_obmp', 3)     # the 2d frames: file <sim>-obmp_phi_3.h5
+    t, q = run.series('hflux_x')          # q[nt, Na]: <sim>-<sp>_hflux_x.h5 of every species
+    t, phi = run.frame('phi', 3)          # phi[z, kx, ky] (file <sim>-field_3.h5), kx in FFT order
+    t, n0 = run.frame('M0', 3)            # n0[z, kx, ky, a]: <sim>-<sp>_M0_3.h5 of every species
+    t, n0 = run.frame('ion_M0', 3)        # one species: n0[z, kx, ky]
+    t, mom = run.frame('moments', 1)      # N[z, kx, ky, j, p, a] from <sim>-<sp>_1.h5
     times = run.frame_times('phi')
+
+Old quantity names are translated (ALIASES): phi, psi, dBpar (and their 2d
+obmp_ / _obmp versions), Na00 (= M0) and Napj. The former particle moments
+dens, upar, uper, Tpar, Tper and temp have no exact counterpart: use the gk
+moments M0, M1, ... or BiMaxwellianMoments.
 """
 import glob
 import os
@@ -28,18 +44,28 @@ import time as _time
 import h5py
 import numpy as np
 
-# 0d quantities written flat (Na values per sample) in the single file
+# time series written per species (<sim>-<sp>_<name>.h5), stacked as [nt, Na]
 FLAT_SERIES = ('gflux_x', 'pflux_x', 'hflux_x', 'parnl_W', 'parnl_dWdt')
-# quantities of the frames without species index in the single file
-FIELDS = ('phi', 'psi', 'dBpar', 'obmp_phi', 'obmp_psi', 'obmp_dBpar')
+# frame quantities without species index
+FIELDS = ('field', 'apar', 'dbpar', 'obmp_field', 'obmp_apar', 'obmp_dbpar')
+# old names -> file quantity
+ALIASES = {'phi': 'field', 'psi': 'apar', 'dBpar': 'dbpar',
+           'obmp_phi': 'obmp_field', 'obmp_psi': 'obmp_apar', 'obmp_dBpar': 'obmp_dbpar',
+           'phi_obmp': 'obmp_field', 'psi_obmp': 'obmp_apar', 'dBpar_obmp': 'obmp_dbpar',
+           'Na00': 'M0', 'obmp_Na00': 'obmp_M0', 'Na00_obmp': 'obmp_M0',
+           'Napj': 'obmp_Napj', 'Napj_obmp': 'obmp_Napj'}
+GONE = ('dens', 'upar', 'uper', 'Tpar', 'Tper', 'temp')
 
 
-def split_quantity(name):
-    """Split file quantity of a single-file name: the 2d (outboard midplane)
-    quantities are prefixed, phi_obmp -> obmp_phi, so that a glob such as
-    <sim>-phi_*.h5 matches the 3d phi frames only."""
+def resolve(name):
+    """File quantity of a name (old names are translated, see ALIASES)."""
+    name = ALIASES.get(name, name)
     if name.endswith('_obmp'):
-        return 'obmp_' + name[:-5]
+        name = 'obmp_' + name[:-5]
+    if name.replace('obmp_', '') in GONE:
+        raise KeyError(f"'{name}' is no longer written: the species moments are the gk moments "
+                       "M0, M1, M2par, M2perp, M2, M3par, M3perp, M3 and the sets "
+                       "MaxwellianMoments, BiMaxwellianMoments, HamiltonianMoments, ...")
     return name
 
 
@@ -59,6 +85,10 @@ def _natural_frame(path):
     return int(m.group(1)) if m else -1
 
 
+def _attr_str(a):
+    return a.decode() if isinstance(a, bytes) else str(a)
+
+
 def is_split(path):
     """True for a split output directory (or a file inside one)."""
     if os.path.isdir(path):
@@ -74,7 +104,7 @@ def is_split(path):
 
 
 class SplitRun:
-    """The split output of a run (all restarts of one timeline)."""
+    """The output of a run (all restarts of one timeline)."""
 
     def __init__(self, path='outputs', sim=None):
         if os.path.isfile(path):
@@ -89,12 +119,27 @@ class SplitRun:
                 raise ValueError(f'several runs in {path}: {sims}; give sim=')
             sim = sims[0]
         self.sim = sim
+        with open_retry(self.header()) as f:
+            #: the species names, in the order of the input file
+            self.species = [s for s in _attr_str(f.attrs.get('species', b'')).split(',') if s]
 
     # ------------------------------------------------------------------ files
     def file(self, quantity, frame=None):
-        quantity = split_quantity(quantity)
+        """Path of <sim>-<quantity>[_<frame>].h5 (quantity as in the file name)."""
         name = f'{self.sim}-{quantity}' + ('' if frame is None else f'_{frame}') + '.h5'
         return os.path.join(self.dir, name)
+
+    def files(self, quantity, frame=None):
+        """(paths, per_species): the file of a quantity, or its file for each
+        species (per_species True) when the quantity is written per species
+        and no species is named (M0, hflux_x, moments, ...)."""
+        q = resolve(quantity)
+        if q == 'moments':                     # the phase-space state
+            return [self.file(sp, frame) for sp in self.species], True
+        one = self.file(q, frame)
+        if q in FIELDS or os.path.exists(one) or q.split('_')[0] in self.species:
+            return [one], False
+        return [self.file(f'{sp}_{q}', frame) for sp in self.species], True
 
     def headers(self):
         """Header files, by job number."""
@@ -110,24 +155,32 @@ class SplitRun:
     def frames(self, quantity):
         """Frame numbers written for a quantity (contiguous from 0)."""
         n = 0
-        while os.path.exists(self.file(quantity, n)):
+        while os.path.exists(self.files(quantity, n)[0][0]):
             n += 1
         return list(range(n))
 
     def frame_times(self, quantity):
         t = []
         for n in self.frames(quantity):
-            with open_retry(self.file(quantity, n)) as f:
+            with open_retry(self.files(quantity, n)[0][0]) as f:
                 t.append(float(f.attrs['time']))
         return np.array(t)
 
     # ----------------------------------------------------------------- series
     def series(self, name, with_cstep=False):
-        """time[nt], data[nt, ncomp] (and cstep[nt]) of a time series."""
-        with open_retry(self.file(name)) as f:
-            t = f['DataStruct/timeMesh'][:]
-            d = f['DataStruct/data'][:]
-            cs = f['DataStruct/cstep'][:]
+        """time[nt], data[nt, ncomp] (and cstep[nt]) of a time series. A
+        per-species series (hflux_x, ...) gives data[nt, Na], species by
+        species; '<sp>_hflux_x' the one of species sp."""
+        paths, _ = self.files(name)
+        cols = []
+        for p in paths:
+            with open_retry(p) as f:
+                t = f['DataStruct/timeMesh'][:]
+                cols.append(f['DataStruct/data'][:])
+                cs = f['DataStruct/cstep'][:]
+        n = min(c.shape[0] for c in cols)   # (a running series may be one flush ahead)
+        d = np.concatenate([c[:n] for c in cols], axis=1)
+        t, cs = t[:n], cs[:n]
         if with_cstep:
             return t, d, cs
         return t, d
@@ -142,54 +195,63 @@ class SplitRun:
         return sorted(out)
 
     def components(self, name, frame=None):
-        with open_retry(self.file(name, frame)) as f:
+        with open_retry(self.files(name, frame)[0][0]) as f:
             c = f.attrs.get('components', b'')
-        c = c.decode() if isinstance(c, bytes) else str(c)
+        c = _attr_str(c)
         return c.split(',') if c else []
 
     # ----------------------------------------------------------------- frames
     def frame(self, quantity, n, raw=False):
         """(time, array) of frame n of a quantity.
 
-        raw=True returns the file content as postgkyl sees it (real, kx
-        increasing, components last). Otherwise the complex array in the layout
-        of the old single file (as h5py shows it): (z,kx,ky) for phi/psi/dBpar,
-        (z,kx,ky,a) for the species quantities, (z,j,p,a) for Napjz, and the 2d
-        frames without z; kx in the FFT order of the code.
+        raw=True returns the content of the file as postgkyl sees it (real, kx
+        increasing, components last; the first species for a per-species
+        quantity). Otherwise the complex array in the layout of the old single
+        file (as h5py shows it), kx in the FFT order of the code:
+          (z,kx,ky) for a field, (z,kx,ky,a) for a moment of every species
+          ((z,kx,ky) for one species, e.g. 'ion_M0'), (z,j,p,a) for Napjz,
+          (z,kx,ky,j,p,a) for 'moments' (the phase-space state); the 2d
+          frames without z; a moment set has its components before a.
         """
-        path = self.file(quantity, n)
-        if quantity == 'moments':
-            with open_retry(path) as f:
-                d = f['data/var5d/moments'][:]
-                t = float(f.attrs['time'])
-            return t, d['real'] + 1j * d['imaginary']
-        with open_retry(path) as f:
-            w = f['StructGridField'][:]
-            t = float(f.attrs['time'])
-            axes = _attr_str(f.attrs['axes']).split(',')
-            kx = f['grid/kx'][:] if 'kx' in axes else None
+        paths, per_species = self.files(quantity, n)
         if raw:
-            return t, w
-        c = w[..., 0::2] + 1j * w[..., 1::2]   # (A1, A2[, A3], na)
-        if axes[0] == 'kx':
-            # back to the FFT order: kx_fft = 0, dk, ..., N/2 dk, -(N/2-1) dk, ..., -dk
-            c = c[_fft_order(kx)]
-            # (kx, ky[, z], a) -> h5py layout of Fortran (a, ky, kx[, z])
-            if c.ndim == 4:
-                c = np.transpose(c, (2, 0, 1, 3))   # (z, kx, ky, a)
+            with open_retry(paths[0]) as f:
+                return float(f.attrs['time']), f['StructGridField'][:]
+        out = []
+        for p in paths:
+            t, c = read_frame(p)
+            out.append(c)
+        return t, (np.stack(out, axis=-1) if per_species else out[0])
+
+
+def read_frame(path):
+    """(time, complex array in the layout of the old single file) of one frame
+    file: the axes reversed (z first), kx in the FFT order of the code, the
+    components (if more than one) last."""
+    with open_retry(path) as f:
+        w = f['StructGridField'][:]
+        t = float(f.attrs['time'])
+        axes = _attr_str(f.attrs['axes']).split(',')
+        if 'kx_fft_index' in f.get('grid', {}):
+            order = f['grid/kx_fft_index'][:] - 1
+        elif 'kx' in axes:
+            order = _fft_order(f['grid/kx'][:])
         else:
-            # (p, j[, z], a) -> h5py layout of Fortran (a, p, j[, z])
-            if c.ndim == 4:
-                c = np.transpose(c, (2, 1, 0, 3))   # (z, j, p, a)
-            else:
-                c = np.transpose(c, (1, 0, 2))      # (j, p, a)
-        if split_quantity(quantity) in FIELDS:
-            c = c[..., 0]
-        return t, c
-
-
-def _attr_str(a):
-    return a.decode() if isinstance(a, bytes) else str(a)
+            order = None
+    c = w[..., 0::2] + 1j * w[..., 1::2]   # (A1, A2[, ...], ncomp)
+    if c.shape[-1] == 1:
+        c = c[..., 0]
+    nax = len(axes)
+    if order is not None:
+        c = c[order]                      # back to the FFT order of the code
+    if axes == ['kx', 'ky', 'z', 'p', 'j']:
+        perm = (2, 0, 1, 4, 3)            # (z, kx, ky, j, p)
+    elif axes[0] == 'kx':
+        perm = (2, 0, 1) if nax == 3 else (0, 1)   # (z, kx, ky) / (kx, ky)
+    else:
+        perm = (2, 1, 0) if nax == 3 else (1, 0)   # (z, j, p) / (j, p)
+    perm = tuple(perm) + tuple(range(nax, c.ndim))
+    return t, np.transpose(c, perm)
 
 
 def _fft_order(kx_sorted):
@@ -198,7 +260,6 @@ def _fft_order(kx_sorted):
     if n == 1:
         return np.array([0])
     dk = kx_sorted[1] - kx_sorted[0]
-    i0 = int(np.argmin(np.abs(kx_sorted)))
     # FFT order: 0, 1, ..., N/2 (Nyquist, stored positive), then -(N/2-1), ..., -1
     m = np.rint(kx_sorted / dk).astype(int)
     order = []

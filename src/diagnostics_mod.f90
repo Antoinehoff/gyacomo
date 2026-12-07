@@ -1,52 +1,30 @@
 MODULE diagnostics
   !   Module for diagnostic parameters
   !
-  !   What is output and when. The quantities are computed and gathered here,
-  !   then handed to the output module (output_mod.f90), which decides where
-  !   they go (output_style = 'split' or 'single'). Nothing in this module
-  !   opens or writes a file.
+  !   What is output and when. Every quantity the run has is written: the
+  !   cadences come from TIME_STEPPING (basic module: num_frames, the
+  !   write_*_frequency and int_diag_calc_num). The quantities are computed and
+  !   gathered here, then handed to the output module (output_mod.f90), which
+  !   writes the files. Nothing in this module opens or writes a file.
 
   USE prec_const
   IMPLICIT NONE
   PRIVATE
 
-  LOGICAL, PUBLIC, PROTECTED :: write_doubleprecision = .TRUE.
-  LOGICAL, PUBLIC, PROTECTED :: write_gamma = .TRUE.  ! output particle transport and heat flux
-  LOGICAL, PUBLIC, PROTECTED :: write_hf    = .TRUE.   ! output particle transport and heat flux
-  LOGICAL, PUBLIC, PROTECTED :: write_phi   = .TRUE.
-  LOGICAL, PUBLIC, PROTECTED :: write_Na00  = .TRUE.
-  LOGICAL, PUBLIC, PROTECTED :: write_Napj  = .TRUE.
-  LOGICAL, PUBLIC, PROTECTED :: write_Sapj  = .TRUE.
-  LOGICAL, PUBLIC, PROTECTED :: write_dens  = .TRUE.
-  LOGICAL, PUBLIC, PROTECTED :: write_fvel  = .TRUE.
-  LOGICAL, PUBLIC, PROTECTED :: write_temp  = .TRUE.
-
-  ! save data every n step (<= 0 disables the corresponding output)
-  INTEGER, PUBLIC, PROTECTED :: nsave_0d = 0, nsave_1d = 0, nsave_2d = 0, nsave_3d = 0, nsave_5d = 0
-  ! save data every dt time unit (<= 0 disables the corresponding output).
-  ! These must have the same kind as dt, otherwise the CEILING below rounds up
-  ! on values such as dtsave/dt = 0.1/0.01 that are not exact in binary32.
-  REAL(xp), PUBLIC, PROTECTED :: dtsave_0d = -1._xp, dtsave_1d = -1._xp, dtsave_2d = -1._xp, &
-                                 dtsave_3d = -1._xp, dtsave_5d = -1._xp
-  ! Change diagnostic mode (full/txtonly)
-  CHARACTER(len=256), PUBLIC, PROTECTED :: diag_mode = "full"
-  ! Output style and its settings (see output_mod.f90)
-  CHARACTER(len=16),  PUBLIC, PROTECTED :: output_style  = 'split'   ! 'split' or 'single'
-  CHARACTER(len=256), PUBLIC, PROTECTED :: output_dir    = 'outputs' ! folder of the split files
-  CHARACTER(len=64),  PUBLIC, PROTECTED :: sim_name      = 'gyacomo' ! prefix of the split files
-  INTEGER,            PUBLIC, PROTECTED :: flush_every   = 100       ! 0d samples between series flushes
+  ! Namelist DIAGNOSTICS: where and how the output is written
+  LOGICAL,            PUBLIC, PROTECTED :: write_doubleprecision = .TRUE.
+  CHARACTER(len=256), PUBLIC, PROTECTED :: output_dir    = 'outputs' ! folder of the output files
+  CHARACTER(len=64),  PUBLIC, PROTECTED :: sim_name      = 'gyacomo' ! prefix of the output files
+  INTEGER,            PUBLIC, PROTECTED :: flush_every   = 100       ! time-series samples between flushes
   REAL(xp),           PUBLIC, PROTECTED :: flush_seconds = 60._xp    ! wall-clock seconds between flushes
-  ! Text file of the txtonly mode
-  CHARACTER(len=256), PUBLIC :: ttrfile0 = "time_traces"        ! Head of time traces (gamma_x,Q_x)
   CHARACTER(len=256), PUBLIC :: input_fname
 
-  ! stream ids of the output module
-  INTEGER :: id_prof = 0, id_gflux = 0, id_pflux = 0, id_hflux = 0, id_parnlW = 0, id_parnldW = 0
-  INTEGER :: id_dt = 0, id_dtest = 0, id_omnl = 0, id_lgam = 0, id_lom = 0, id_llns = 0
-  INTEGER :: f2_phi, f2_psi, f2_dbpar, f2_na00, f2_napj, f2_dens, f2_upar, f2_temp
-  INTEGER :: f3_phi, f3_psi, f3_dbpar, f3_na00, f3_napjz, f3_dens, f3_upar, f3_uper, &
-             f3_tpar, f3_tper, f3_temp
-  INTEGER :: f5_mom
+  ! stream ids of the output module (per species: index ia, the moment
+  ! files of species ia: f2_mom/f3_mom(1:num_diag_moments(ia), ia))
+  INTEGER :: id_prof = 0, id_dt = 0, id_dtest = 0, id_omnl = 0, id_lgam = 0, id_lom = 0, id_llns = 0
+  INTEGER, ALLOCATABLE :: id_gflux(:), id_pflux(:), id_hflux(:), id_parnlW(:), id_parnldW(:)
+  INTEGER :: f2_phi, f2_psi, f2_dbpar, f3_phi, f3_psi, f3_dbpar
+  INTEGER, ALLOCATABLE :: f2_napj(:), f3_napjz(:), f5_state(:), f2_mom(:,:), f3_mom(:,:)
   INTEGER :: last_5d_cstep = -1  ! cstep of the last 5d frame (no duplicate at the end)
 
   PUBLIC :: diag_readinputs, diag_outputinputs, diagnose, spit_snapshot_check
@@ -55,31 +33,18 @@ CONTAINS
 
   SUBROUTINE diag_readinputs
     !    Read the input parameters
-
-    USE basic,  ONLY : lu_in, dt
+    USE basic,  ONLY : lu_in, set_verbose_lvl
     USE output, ONLY : out_configure
     USE prec_const
     IMPLICIT NONE
-
-    NAMELIST /DIAGNOSTICS/ dtsave_0d, dtsave_1d, dtsave_2d, dtsave_3d, dtsave_5d
-    NAMELIST /DIAGNOSTICS/ write_doubleprecision, write_gamma, write_hf, write_phi
-    NAMELIST /DIAGNOSTICS/ write_Na00, write_Napj, write_Sapj
-    NAMELIST /DIAGNOSTICS/ write_dens, write_fvel, write_temp
-    NAMELIST /DIAGNOSTICS/ diag_mode
-    NAMELIST /DIAGNOSTICS/ output_style, output_dir, sim_name, flush_every, flush_seconds
-
+    INTEGER :: VERBOSE_LVL
+    NAMELIST /DIAGNOSTICS/ output_dir, sim_name, flush_every, flush_seconds, &
+                           write_doubleprecision, VERBOSE_LVL
+    VERBOSE_LVL = 0
     READ(lu_in,diagnostics)
-
-    ! set nsave variables from dtsave ones (time unit to steps)
-    nsave_0d = CEILING(dtsave_0d/dt)
-    nsave_1d = CEILING(dtsave_1d/dt)
-    nsave_2d = CEILING(dtsave_2d/dt)
-    nsave_3d = CEILING(dtsave_3d/dt)
-    nsave_5d = CEILING(dtsave_5d/dt)
-
-    CALL out_configure(output_style, output_dir, sim_name, flush_every, flush_seconds, &
+    CALL set_verbose_lvl(VERBOSE_LVL)
+    CALL out_configure(output_dir, sim_name, flush_every, flush_seconds, &
                        write_doubleprecision)
-
   END SUBROUTINE diag_readinputs
 
   !> Input parameters, code information and the input file, into the header
@@ -112,6 +77,7 @@ CONTAINS
     CALL creatg(fid, "/data/input", "input")
     CALL creatd(fid, 0,(/0/),"/data/input/codeinfo",'Code Information')
     CALL attach(fid, "/data/input/codeinfo",  "version",  VERSION) !defined in srcinfo.h
+    CALL attach(fid, "/data/input/codeinfo",   "commit",   COMMIT) !defined in srcinfo.h
     CALL attach(fid, "/data/input/codeinfo",   "branch",   BRANCH) !defined in srcinfo.h
     CALL attach(fid, "/data/input/codeinfo",   "author",   AUTHOR) !defined in srcinfo.h
     CALL attach(fid, "/data/input/codeinfo", "execdate", EXECDATE) !defined in srcinfo.h
@@ -141,8 +107,8 @@ CONTAINS
 
   SUBROUTINE diagnose(kstep)
     !   Diagnostics, writing simulation state to disk
-    USE basic,           ONLY: lu_in, chrono_runt, cstep, time, dt, display_h_min_s
-    USE processing,      ONLY: pflux_x, hflux_x
+    USE basic,           ONLY: lu_in, chrono_runt, time, dt, display_h_min_s, t_end
+    USE processing,      ONLY: pflux_x, hflux_x, compute_radial_transport, compute_radial_heatflux
     USE parallel,        ONLY: my_id
     USE units,           ONLY: WRITE_MW, pow_ref
     USE linear_growth,   ONLY: LIN_GROWTH, lin_measure, lin_print
@@ -150,7 +116,9 @@ CONTAINS
     USE output,          ONLY: out_skip_initial
     IMPLICIT NONE
     INTEGER, INTENT(in) :: kstep
-    LOGICAL :: sample_0d
+    LOGICAL :: sample_0d, print_now
+    CHARACTER(len=5)   :: pct
+    CHARACTER(len=256) :: line
     !! Basic diagnose loop for reading input file, displaying advancement and ending
     IF ((kstep .EQ. 0)) THEN
       INQUIRE(unit=lu_in, name=input_fname)
@@ -161,52 +129,64 @@ CONTAINS
        ! Display total run time
        CALL display_h_min_s(chrono_runt%ttot)
     END IF
-    ! Is a 0d sample taken now (not at kstep 0 of a split restart, whose
-    ! sample the run that wrote the checkpoint took already)
-    sample_0d = (kstep .GE. 0) .AND. (nsave_0d .GT. 0)
-    IF (sample_0d) sample_0d = is_due(nsave_0d, dtsave_0d)
+    ! Is a time-series sample taken now
+    sample_0d = (kstep .GE. 0)
+    IF (sample_0d) sample_0d = is_due('0d')
     !! Linear eigenvalue measurement
     !  Collective, so it sits outside the rank 0 terminal block below, and ahead
     !  of the writing calls so that the values they store are the current ones.
-    !  The 0d period is what sets the interval between two measurements.
+    !  The time-series period is what sets the interval between two measurements.
     IF (LIN_GROWTH .AND. sample_0d) CALL lin_measure
-    !! Specific diagnostic calls
-    SELECT CASE(diag_mode)
-    CASE('full')
-      CALL diagnose_full(kstep)
-    CASE('txtonly')
-      CALL diagnose_txtonly(kstep)
-    END SELECT
+    CALL diagnose_full(kstep)
+    ! (not at kstep 0 of a restart, whose sample the previous run took)
     IF ((kstep .EQ. 0) .AND. out_skip_initial()) sample_0d = .FALSE.
+    ! Terminal line, every t_end/(num_frames*print_frequency) (not at kstep 0
+    ! of a restart: the previous run printed that time)
+    print_now = (kstep .GE. 0)
+    IF (print_now) print_now = is_due('print')
+    IF ((kstep .EQ. 0) .AND. out_skip_initial()) print_now = .FALSE.
+    ! the fluxes printed are those of the current state: computed here when
+    ! no time-series sample was taken now (collective)
+    IF (print_now .AND. (.NOT. sample_0d)) THEN
+      CALL compute_radial_transport
+      CALL compute_radial_heatflux
+    ENDIF
 
-    ! Terminal info
-    IF (sample_0d .AND. (my_id .EQ. 0)) THEN
+    ! Terminal info, e.g. (two species)
+    ! |t =    1.25e+01 ( 12.5%)| Pxe =    3.02e-08    | Qxi =    2.28e-08    | Qxe =    2.24e-08    |
+    IF (print_now .AND. (my_id .EQ. 0)) THEN
+      WRITE(pct,'(F5.1)') 100._xp*time/t_end
+      line = '|t = '//es(time)//' ('//pct//'%)'
       IF (WRITE_MW) THEN ! Display MW
-        if(SIZE(pflux_x) .GT. 1) THEN
-          WRITE(*,"(A,F8.2,A8,G10.3,A14,G10.3,A7)")&
-          '|t = ', time,'| Qxi = ',hflux_x(1)*pow_ref,' [MW] | Qxe = ',hflux_x(2)*pow_Ref,' [MW] |'
-        else
-          WRITE(*,"(A,F8.2,A8,G10.3,A8,G10.3,A)")&
-          '|t = ', time,'| Qxi = ',hflux_x(1)*pow_ref,' [MW]|'
-        endif
+        line = TRIM(line)//'| Qxi = '//es(hflux_x(1)*pow_ref)//' MW |'
+        IF (SIZE(hflux_x) .GT. 1) line = TRIM(line)//' Qxe = '//es(hflux_x(2)*pow_ref)//' MW |'
       ELSE ! Display normalized code values
-          if(SIZE(pflux_x) .GT. 1) THEN
-            WRITE(*,"(A,F8.2,A8,G10.3,A8,G10.3,A8,G10.3,A8,G10.3,A)",advance='no')&
-            '|t = ', time,'| Pxi = ',pflux_x(1),'| Qxi = ',hflux_x(1),'| Pxe = ',pflux_x(2),'| Qxe = ',hflux_x(2),'|'
-          else
-            WRITE(*,"(A,F8.2,A8,G10.3,A8,G10.3,A)",advance='no')&
-            '|t = ', time,'| Pxi = ',pflux_x(1),'| Qxi = ',hflux_x(1),'|'
-          endif
-          IF (use_adaptive_dt) WRITE(*,"(A7,ES9.2,A)",advance='no') ' dt = ', dt, '|'
-          WRITE(*,'(A)') ''
+        IF (SIZE(pflux_x) .GT. 1) THEN
+          line = TRIM(line)//'| Pxe = '//es(pflux_x(2))//'    | Qxi = '//es(hflux_x(1))// &
+                 '    | Qxe = '//es(hflux_x(2))//'    |'
+        ELSE
+          line = TRIM(line)//'| Qxi = '//es(hflux_x(1))//'    |'
+        ENDIF
       ENDIF
+      IF (use_adaptive_dt) line = TRIM(line)//' dt = '//es(dt)//'    |'
+      WRITE(*,'(A)') TRIM(line)
       IF (LIN_GROWTH) CALL lin_print
     ENDIF
 
+  CONTAINS
+    !> x as ' X.XXe+XX' in an 11 character field (lowercase exponent)
+    FUNCTION es(x) RESULT(str)
+      REAL(xp), INTENT(IN) :: x
+      CHARACTER(len=11) :: str
+      INTEGER :: k
+      WRITE(str,'(ES11.2E2)') x
+      k = INDEX(str, 'E')
+      IF (k .GT. 0) str(k:k) = 'e'
+    END FUNCTION es
   END SUBROUTINE diagnose
 
   SUBROUTINE diagnose_full(kstep)
-    USE basic,           ONLY: speak,chrono_runt,cstep,crashed
+    USE basic,           ONLY: chrono_runt,cstep,crashed
     USE adaptive_dt,     ONLY: use_adaptive_dt, adaptive_dt_finalize_output
     USE parallel,        ONLY: my_id
     USE futils,          ONLY: attach
@@ -221,45 +201,30 @@ CONTAINS
     !                   2.   Periodic diagnostics
     !
     IF (kstep .GE. 0) THEN
-      ! a split restart continues the timeline of the checkpoint: the samples
-      ! and frames of the restart time are already in it
+      ! a restart continues the timeline of the checkpoint: the samples and
+      ! frames of the restart time are already in it
       IF ((kstep .EQ. 0) .AND. out_skip_initial()) RETURN
-      !                       2.1   0d history arrays
-      IF (nsave_0d .GT. 0) THEN
-        IF ( is_due(nsave_0d, dtsave_0d) ) THEN
-          CALL diagnose_0d
-        END IF
-      END IF
-      !                       2.2   2d profiles
-      IF (nsave_2d .GT. 0) THEN
-        IF (is_due(nsave_2d, dtsave_2d)) THEN
-          CALL diagnose_2d
-        ENDIF
+      IF (is_due('0d')) CALL diagnose_0d
+      IF (is_due('2d')) CALL diagnose_2d
+      IF (is_due('3d')) THEN
+        CALL diagnose_3d
+        ! Looks at the folder if the file check_phi exists and spits a snapshot
+        ! of the current electrostatic potential in a basic text file
+        CALL spit_snapshot_check
       ENDIF
-      !                       2.3   3d profiles
-      IF (nsave_3d .GT. 0) THEN
-        IF (is_due(nsave_3d, dtsave_3d)) THEN
-          CALL diagnose_3d
-          ! Looks at the folder if the file check_phi exists and spits a snapshot
-          ! of the current electrostatic potential in a basic text file
-          CALL spit_snapshot_check
-        ENDIF
-      ENDIF
-      !                       2.4   5d profiles
-      IF (nsave_5d .GT. 0) THEN
-        IF (is_due(nsave_5d, dtsave_5d)) THEN
-          CALL diagnose_5d
-        END IF
-      END IF
+      IF (is_due('5d')) CALL diagnose_5d
     !_____________________________________________________________________________
     !                   3.   Final diagnostics
     ELSEIF (kstep .EQ. -1) THEN
-      ! make a checkpoint at last timestep if not crashed (and not just made)
+      ! the last state is always saved (restart checkpoint), unless the run
+      ! crashed or it was just saved
       IF(.NOT. crashed) THEN
-        IF(my_id .EQ. 0) write(*,*) 'Saving last state'
-        IF ((nsave_5d .GT. 0) .AND. (cstep .NE. last_5d_cstep)) CALL diagnose_5d
+        IF (cstep .NE. last_5d_cstep) THEN
+          IF(my_id .EQ. 0) write(*,*) 'Saving last state'
+          CALL diagnose_5d
+        ENDIF
       ENDIF
-      ! final attributes of the header ('single': of the outputs file) and close
+      ! final attributes of the header, then close
       CALL out_close_begin
       IF (out_header_writer()) THEN
         CALL attach(fidres, "/data/input","cpu_time",chrono_runt%ttot)
@@ -321,120 +286,248 @@ CONTAINS
     CALL write_static
     CALL write_geometry_file
     CALL out_header_done
-    CALL speak('output opened ('//TRIM(output_style)//')',2)
+    CALL speak('output opened in '//TRIM(output_dir),2)
   END SUBROUTINE open_output
 
-  !> Declare every output stream of the code to the output module.
+  !> Declare every output stream of the code to the output module (the ones
+  !! the run does not have, e.g. psi without EM, are declared inactive).
   SUBROUTINE register_streams
     USE grid,          ONLY: total_na, total_nky, kyarray_full
-    USE species,       ONLY: name
+    USE species,       ONLY: name, diag_moments, num_diag_moments
     USE model,         ONLY: EM, BPAR, PARNL
     USE linear_growth, ONLY: LIN_GROWTH
     USE adaptive_dt,   ONLY: use_adaptive_dt
-    USE output,        ONLY: out_is_split, out_declare_group, out_register_series, &
-                             out_register_frame, LAY_SCALAR, LAY_FLAT, LAY_MATRIX, &
-                             LAY_PERCOMP, SH_FIELD, SH_SPEC_KYKX, SH_SPEC_PJ
+    USE output,        ONLY: out_register_series, out_register_frame, SH_FIELD, SH_KYKX, SH_PJ
     IMPLICIT NONE
-    CHARACTER(len=64), ALLOCATABLE :: spec(:), kyc(:)
+    CHARACTER(len=64), ALLOCATABLE :: kyc(:), comps(:)
     CHARACTER(len=64) :: one(1) = (/'value'/)
-    CHARACTER(len=64) :: prof(15), pdesc(15)
-    LOGICAL :: on0
-    INTEGER :: ia, iky, np
-    ALLOCATE(spec(total_na), kyc(total_nky))
-    DO ia = 1, total_na
-      spec(ia) = name(ia)
-    ENDDO
+    CHARACTER(len=64) :: prof(15), sp
+    CHARACTER(len=512) :: desc, defn, units
+    LOGICAL :: pnl
+    CHARACTER(len=*), PARAMETER :: CODE = 'normalized code units'
+    CHARACTER(len=*), PARAMETER :: GB_P = 'gyroBohm: n_ref c_s rho_s^2/L_ref^2'
+    CHARACTER(len=*), PARAMETER :: GB_Q = 'gyroBohm: n_ref T_ref c_s rho_s^2/L_ref^2'
+    CHARACTER(len=*), PARAMETER :: DBPAR_UNITS = '(delta B_par/B0(z)) (L_ref/rho_s)'
+    INTEGER :: ia, iky, np, k, nmax
+    ALLOCATE(kyc(total_nky))
     DO iky = 1, total_nky
       WRITE(kyc(iky),'(A,G0.6)') 'ky=', kyarray_full(iky)
     ENDDO
-    !------------------------------------------------------------- profiler
-    np = 13
-    prof(1:13) = (/'Tc_rhs       ','Tc_adv_field ','Tc_clos      ','Tc_ghost     ', &
+    pnl = (TRIM(PARNL) .NE. 'none')
+    !------------------------------------------------------- time series
+    np = 14
+    prof(1:14) = (/'Tc_rhs       ','Tc_adv_field ','Tc_clos      ','Tc_ghost     ', &
                    'Tc_coll      ','Tc_poisson   ','Tc_Sapj      ','Tc_checkfield', &
                    'Tc_diag      ','Tc_grad      ','Tc_nadiab    ','Tc_ExBshear  ', &
-                   'Tc_step      '/)
-    pdesc(1:13) = (/'cumulative rhs computation time            ', 'cumulative adv. fields computation time    ', &
-                    'cumulative closure computation time        ', 'cumulative communication time              ', &
-                    'cumulative collision computation time      ', 'cumulative poisson computation time        ', &
-                    'cumulative Sapj computation time           ', 'cumulative checkfield computation time     ', &
-                    'cumulative diagnostic time                 ', 'cumulative grad computation time           ', &
-                    'cumulative nadiab moments computation time ', 'cumulative ExB shear time                  ', &
-                    'cumulative total step computation time     '/)
+                   'Tc_step      ','Tc_io        '/)
 #ifdef TEST_SVD
-    np = np + 1; prof(np) = 'Tc_CLA'; pdesc(np) = 'cumulative total CLA computation time'
+    np = np + 1; prof(np) = 'Tc_CLA'
 #endif
-    IF (out_is_split()) THEN
-      np = np + 1; prof(np) = 'Tc_io'; pdesc(np) = 'wall time spent writing the split files (rank 0)'
-    ENDIF
-    CALL out_declare_group('profiler')
-    id_prof = out_register_series('profiler', 'cumulative computation times [s]', prof(1:np), &
-                                  LAY_PERCOMP, 'profiler', .TRUE., comp_desc=pdesc(1:np))
-    !------------------------------------------------------------------- 0d
-    on0 = (nsave_0d .GT. 0)
-    IF (on0) CALL out_declare_group('var0d')
-    id_gflux   = out_register_series('gflux_x', 'Radial gyro transport', spec, LAY_FLAT, 'var0d', on0 .AND. write_gamma)
-    id_pflux   = out_register_series('pflux_x', 'Radial part transport', spec, LAY_FLAT, 'var0d', on0 .AND. write_gamma)
-    id_hflux   = out_register_series('hflux_x', 'Radial part heat flux', spec, LAY_FLAT, 'var0d', on0 .AND. write_hf)
-    id_parnlW  = out_register_series('parnl_W', 'sum |N|^2 per species (z average, all p, j, kx, ky)', &
-                                     spec, LAY_FLAT, 'var0d', on0 .AND. (TRIM(PARNL) .NE. 'none'))
-    id_parnldW = out_register_series('parnl_dWdt', 'd/dt of sum |N|^2 per species by the parallel nonlinearity', &
-                                     spec, LAY_FLAT, 'var0d', on0 .AND. (TRIM(PARNL) .NE. 'none'))
-    id_dt      = out_register_series('dt', 'Time step that produced the state', &
-                                     one, LAY_SCALAR, 'var0d', on0 .AND. use_adaptive_dt)
-    id_dtest   = out_register_series('dt_est', 'Stability limit of the state the step started from (cfl_frac=1)', &
-                                     one, LAY_SCALAR, 'var0d', on0 .AND. use_adaptive_dt)
-    id_omnl    = out_register_series('omega_nl', 'ExB CFL frequency of the state the step started from', &
-                                     one, LAY_SCALAR, 'var0d', on0 .AND. use_adaptive_dt)
-    id_lgam    = out_register_series('lin_gamma', 'Growth rate per ky', kyc, LAY_MATRIX, 'var0d', on0 .AND. LIN_GROWTH)
-    id_lom     = out_register_series('lin_omega', 'Frequency per ky',   kyc, LAY_MATRIX, 'var0d', on0 .AND. LIN_GROWTH)
+    id_prof    = out_register_series('profiler', &
+      'cumulative CPU time spent in each part of the code (Tc_io: wall time of the output)', &
+      prof(1:np), .TRUE., 's')
+    id_dt      = out_register_series('dt', 'time step that produced the state', one, use_adaptive_dt, 'L_ref/c_s')
+    id_dtest   = out_register_series('dt_est', &
+      'stability limit of the state the step started from (cfl_frac = 1)', one, use_adaptive_dt, 'L_ref/c_s')
+    id_omnl    = out_register_series('omega_nl', &
+      'ExB CFL frequency of the state the step started from', one, use_adaptive_dt, 'c_s/L_ref')
+    id_lgam    = out_register_series('lin_gamma', 'linear growth rate, per ky', kyc, LIN_GROWTH, 'c_s/L_ref')
+    id_lom     = out_register_series('lin_omega', 'linear frequency, per ky',   kyc, LIN_GROWTH, 'c_s/L_ref')
     ! The fields written out are renormalised; multiplying them by
     ! EXP(lin_lnscale) recovers the amplitude the run would have had.
-    id_llns    = out_register_series('lin_lnscale', 'Cumulative log rescaling', &
-                                     one, LAY_SCALAR, 'var0d', on0 .AND. LIN_GROWTH)
-    !------------------------------------------------------------------- 2d
-    IF (nsave_2d .GT. 0) CALL out_declare_group('var2d')
-    on0 = (nsave_2d .GT. 0)
-    f2_phi   = out_register_frame('phi_obmp',   'phi out board midplane', 2, SH_FIELD, on0 .AND. write_phi, &
-                                  split_name='obmp_phi')
-    f2_psi   = out_register_frame('psi_obmp',   'psi out board midplane', 2, SH_FIELD, on0 .AND. write_phi .AND. EM, &
-                                  split_name='obmp_psi')
-    f2_dbpar = out_register_frame('dBpar_obmp', 'delta B_par out board midplane', 2, SH_FIELD, &
-                                  on0 .AND. write_phi .AND. BPAR, &
-                                  split_name='obmp_dBpar')
-    f2_na00  = out_register_frame('Na00_obmp',  'gyrocenter density out board midplane', 2, SH_SPEC_KYKX, &
-                                  on0 .AND. write_Na00, &
-                                  split_name='obmp_Na00')
-    f2_napj  = out_register_frame('Napj_obmp',  'p,j moment spectrum out board midplane', 2, SH_SPEC_PJ, &
-                                  on0 .AND. write_Na00, time_attr=.TRUE., &
-                                  split_name='obmp_Napj')
-    f2_dens  = out_register_frame('dens_obmp',  'density out board midplane', 2, SH_SPEC_KYKX, on0 .AND. write_dens, &
-                                  split_name='obmp_dens')
-    f2_upar  = out_register_frame('upar_obmp',  'parallel velocity out board midplane', 2, SH_SPEC_KYKX, &
-                                  on0 .AND. write_fvel, &
-                                  split_name='obmp_upar')
-    f2_temp  = out_register_frame('temp_obmp',  'temperature out board midplane', 2, SH_SPEC_KYKX, on0 .AND. write_temp, &
-                                  split_name='obmp_temp')
-    !------------------------------------------------------------------- 3d
-    IF (nsave_3d .GT. 0) CALL out_declare_group('var3d')
-    on0 = (nsave_3d .GT. 0)
-    f3_phi   = out_register_frame('phi',   'phi', 3, SH_FIELD, on0 .AND. write_phi)
-    f3_psi   = out_register_frame('psi',   'psi', 3, SH_FIELD, on0 .AND. write_phi .AND. EM)
-    f3_dbpar = out_register_frame('dBpar', 'delta B_par (local B normalisation)', 3, SH_FIELD, &
-                                  on0 .AND. write_phi .AND. BPAR)
-    f3_na00  = out_register_frame('Na00',  'gyrocenter density ', 3, SH_SPEC_KYKX, on0 .AND. write_Na00)
-    f3_napjz = out_register_frame('Napjz', 'pj(z) moment spectrum ', 3, SH_SPEC_PJ, on0 .AND. write_Na00, &
-                                  time_attr=.TRUE.)
-    f3_dens  = out_register_frame('dens',  'density ', 3, SH_SPEC_KYKX, on0 .AND. write_dens)
-    f3_upar  = out_register_frame('upar',  'parallel fluid velocity ', 3, SH_SPEC_KYKX, on0 .AND. write_fvel)
-    f3_uper  = out_register_frame('uper',  'perpendicular fluid velocity ', 3, SH_SPEC_KYKX, on0 .AND. write_fvel)
-    f3_tper  = out_register_frame('Tper',  'perpendicular temperature ', 3, SH_SPEC_KYKX, on0 .AND. write_temp)
-    f3_tpar  = out_register_frame('Tpar',  'parallel temperature ', 3, SH_SPEC_KYKX, on0 .AND. write_temp)
-    f3_temp  = out_register_frame('temp',  'tiotal temperature ', 3, SH_SPEC_KYKX, on0 .AND. write_temp)
-    !------------------------------------------------------------------- 5d
-    IF (nsave_5d .GT. 0) CALL out_declare_group('var5d', with_moments=write_Napj)
-    f5_mom   = out_register_frame('moments', 'full moments array', 5, SH_SPEC_PJ, write_Napj)
-    DEALLOCATE(spec, kyc)
+    id_llns    = out_register_series('lin_lnscale', &
+      'cumulative log of the rescaling of the fields: multiply them by exp(lin_lnscale) '// &
+      'for the amplitude the run would have had', one, LIN_GROWTH, '-')
+    ALLOCATE(id_gflux(total_na), id_pflux(total_na), id_hflux(total_na), &
+             id_parnlW(total_na), id_parnldW(total_na))
+    DO ia = 1, total_na
+      sp = name(ia)
+      id_gflux(ia)   = out_register_series(TRIM(sp)//'_gflux_x', &
+        'radial gyrocenter particle flux of species '//TRIM(sp), (/'gflux_x'/), .TRUE., GB_P, TRIM(sp))
+      id_pflux(ia)   = out_register_series(TRIM(sp)//'_pflux_x', &
+        'radial particle flux of species '//TRIM(sp), (/'pflux_x'/), .TRUE., GB_P, TRIM(sp))
+      id_hflux(ia)   = out_register_series(TRIM(sp)//'_hflux_x', &
+        'radial heat flux of species '//TRIM(sp), (/'hflux_x'/), .TRUE., GB_Q, TRIM(sp))
+      id_parnlW(ia)  = out_register_series(TRIM(sp)//'_parnl_W', &
+        'sum of |N_a^pj|^2 over p, j, kx, ky (z average) of species '//TRIM(sp), &
+        (/'parnl_W'/), pnl, CODE, TRIM(sp))
+      id_parnldW(ia) = out_register_series(TRIM(sp)//'_parnl_dWdt', &
+        'rate of change of parnl_W due to the parallel nonlinearity, species '//TRIM(sp), &
+        (/'parnl_dWdt'/), pnl, 'normalized code units per L_ref/c_s', TRIM(sp))
+    ENDDO
+    !------------------------------------------------------------ fields
+    f2_phi   = out_register_frame('obmp_field', 'electrostatic potential phi(ky,kx) at the outboard midplane (z = 0)', &
+                                  2, SH_FIELD, .TRUE., 'e phi/T_e (L_ref/rho_s)')
+    f2_psi   = out_register_frame('obmp_apar',  'parallel magnetic vector potential A_par = psi(ky,kx) at the outboard midplane', &
+                                  2, SH_FIELD, EM, CODE)
+    f2_dbpar = out_register_frame('obmp_dbpar', 'parallel magnetic fluctuation delta B_par(ky,kx) at the outboard midplane', &
+                                  2, SH_FIELD, BPAR, DBPAR_UNITS)
+    f3_phi   = out_register_frame('field', 'electrostatic potential phi(ky,kx,z)', 3, SH_FIELD, .TRUE., &
+                                  'e phi/T_e (L_ref/rho_s)')
+    f3_psi   = out_register_frame('apar',  'parallel magnetic vector potential A_par = psi(ky,kx,z)', &
+                                  3, SH_FIELD, EM, CODE)
+    f3_dbpar = out_register_frame('dbpar', 'parallel magnetic fluctuation delta B_par(ky,kx,z)', &
+                                  3, SH_FIELD, BPAR, DBPAR_UNITS)
+    !--------------------------------------------- per species: moments and state
+    nmax = MAXVAL(num_diag_moments(1:total_na))
+    ALLOCATE(f2_napj(total_na), f3_napjz(total_na), f5_state(total_na), &
+             f2_mom(nmax,total_na), f3_mom(nmax,total_na))
+    f2_mom = 0; f3_mom = 0
+    DO ia = 1, total_na
+      sp = name(ia)
+      DO k = 1, num_diag_moments(ia)
+        CALL moment_set(diag_moments(k,ia), comps, desc, defn, units)
+        f3_mom(k,ia) = out_register_frame(TRIM(sp)//'_'//TRIM(diag_moments(k,ia)), &
+          TRIM(desc)//', species '//TRIM(sp), 3, SH_KYKX, .TRUE., TRIM(units), comps, TRIM(sp), &
+          TRIM(defn))
+        f2_mom(k,ia) = out_register_frame(TRIM(sp)//'_obmp_'//TRIM(diag_moments(k,ia)), &
+          TRIM(desc)//', species '//TRIM(sp)//', at the outboard midplane (z = 0)', &
+          2, SH_KYKX, .TRUE., TRIM(units), comps, TRIM(sp), TRIM(defn))
+      ENDDO
+      f3_napjz(ia) = out_register_frame(TRIM(sp)//'_Napjz', &
+        'moment spectrum sum_{kx,ky} |N_a^{pj}|^2 at each z, species '//TRIM(sp)// &
+        ' (real: the imaginary part is zero)', 3, SH_PJ, .TRUE., CODE, species=TRIM(sp))
+      f2_napj(ia)  = out_register_frame(TRIM(sp)//'_obmp_Napj', &
+        'moment spectrum sum_{kx,ky} |N_a^{pj}|^2 at the outboard midplane, species '//TRIM(sp)// &
+        ' (real: the imaginary part is zero)', 2, SH_PJ, .TRUE., CODE, species=TRIM(sp))
+      ! the phase-space state, <sim>-<sp>_<frame>.h5 (written by out_put_moments)
+      f5_state(ia) = out_register_frame(TRIM(sp), 'phase-space state N_a^{pj}(ky,kx,z), restart checkpoint', &
+        5, SH_PJ, .TRUE., CODE, species=TRIM(sp))
+    ENDDO
+    DEALLOCATE(kyc)
   END SUBROUTINE register_streams
+
+  !> Components, description, definition and units of the gk moment file
+  !! mname of a species (Gkeyll's names, gkyl_mom_type.h). See build_moment.
+  SUBROUTINE moment_set(mname, comps, desc, defn, units)
+    CHARACTER(len=*),               INTENT(IN)  :: mname
+    CHARACTER(len=64), ALLOCATABLE, INTENT(OUT) :: comps(:)
+    CHARACTER(len=*),               INTENT(OUT) :: desc, defn, units
+    CHARACTER(len=*), PARAMETER :: GC = 'gyrocenter moment (no gyroaverage) of the delta f '// &
+                                        'fluctuation, Fourier coefficients: '
+    CHARACTER(len=*), PARAMETER :: LIN = 'linearized about the background Maxwellian F_M (delta f), '// &
+                                         'T_0/m = v_th^2: '
+    SELECT CASE (TRIM(mname))
+    CASE ('M0')
+      comps = [CHARACTER(len=64) :: 'M0'];     desc = 'gyrocenter density M0'
+      defn  = GC//'M0 = int f';                units = 'n_0'
+    CASE ('M1')
+      comps = [CHARACTER(len=64) :: 'M1'];     desc = 'parallel momentum density M1'
+      defn  = GC//'M1 = int v_par f';          units = 'n_0 c_s'
+    CASE ('M2par')
+      comps = [CHARACTER(len=64) :: 'M2par'];  desc = 'parallel energy moment M2par'
+      defn  = GC//'M2par = int v_par^2 f';     units = 'n_0 c_s^2'
+    CASE ('M2perp')
+      comps = [CHARACTER(len=64) :: 'M2perp']; desc = 'perpendicular energy moment M2perp'
+      defn  = GC//'M2perp = int (2 mu B/m) f'; units = 'n_0 c_s^2'
+    CASE ('M2')
+      comps = [CHARACTER(len=64) :: 'M2'];     desc = 'energy moment M2'
+      defn  = GC//'M2 = M2par + M2perp';       units = 'n_0 c_s^2'
+    CASE ('M3par')
+      comps = [CHARACTER(len=64) :: 'M3par'];  desc = 'parallel heat moment M3par'
+      defn  = GC//'M3par = int v_par^3 f';     units = 'n_0 c_s^3'
+    CASE ('M3perp')
+      comps = [CHARACTER(len=64) :: 'M3perp']; desc = 'perpendicular heat moment M3perp'
+      defn  = GC//'M3perp = int v_par (2 mu B/m) f'; units = 'n_0 c_s^3'
+    CASE ('M3')
+      comps = [CHARACTER(len=64) :: 'M3'];     desc = 'heat moment M3'
+      defn  = GC//'M3 = M3par + M3perp';       units = 'n_0 c_s^3'
+    CASE ('M0M1M2')
+      comps = [CHARACTER(len=64) :: 'M0', 'M1', 'M2'];  desc = 'moments M0, M1, M2'
+      defn  = GC//'M0 = int f, M1 = int v_par f, M2 = int (v_par^2 + 2 mu B/m) f'
+      units = 'n_0 c_s^k for M_k'
+    CASE ('M0M1M2M3')
+      comps = [CHARACTER(len=64) :: 'M0', 'M1', 'M2', 'M3'];  desc = 'moments M0, M1, M2, M3'
+      defn  = GC//'M0 = int f, M1 = int v_par f, M2 = int (v_par^2 + 2 mu B/m) f, '// &
+              'M3 = int v_par (v_par^2 + 2 mu B/m) f'
+      units = 'n_0 c_s^k for M_k'
+    CASE ('M0M1M2parM2perp')
+      comps = [CHARACTER(len=64) :: 'M0', 'M1', 'M2par', 'M2perp']
+      desc  = 'moments M0, M1, M2par, M2perp'
+      defn  = GC//'M0 = int f, M1 = int v_par f, M2par = int v_par^2 f, M2perp = int (2 mu B/m) f'
+      units = 'n_0 c_s^k for M_k'
+    CASE ('M0M1M2parM2perpM3parM3perp')
+      comps = [CHARACTER(len=64) :: 'M0', 'M1', 'M2par', 'M2perp', 'M3par', 'M3perp']
+      desc  = 'moments M0, M1, M2par, M2perp, M3par, M3perp'
+      defn  = GC//'M0 = int f, M1 = int v_par f, M2par = int v_par^2 f, M2perp = int (2 mu B/m) f, '// &
+              'M3par = int v_par^3 f, M3perp = int v_par (2 mu B/m) f'
+      units = 'n_0 c_s^k for M_k'
+    CASE ('MaxwellianMoments')
+      comps = [CHARACTER(len=64) :: 'n', 'upar', 'T/m']
+      desc  = 'Maxwellian moments n, u_par, T/m'
+      defn  = LIN//'n = M0, u_par = M1/n_0, T/m = M2/(3 n_0) - (T_0/m) M0/n_0'
+      units = 'n: n_0, upar: c_s, T/m: c_s^2'
+    CASE ('BiMaxwellianMoments')
+      comps = [CHARACTER(len=64) :: 'n', 'upar', 'Tpar/m', 'Tperp/m']
+      desc  = 'bi-Maxwellian moments n, u_par, Tpar/m, Tperp/m'
+      defn  = LIN//'n = M0, u_par = M1/n_0, Tpar/m = M2par/n_0 - (T_0/m) M0/n_0, '// &
+              'Tperp/m = M2perp/(2 n_0) - (T_0/m) M0/n_0'
+      units = 'n: n_0, upar: c_s, Tpar/m and Tperp/m: c_s^2'
+    CASE ('HamiltonianMoments')
+      comps = [CHARACTER(len=64) :: 'M0', 'mM1', 'H']
+      desc  = 'Hamiltonian moments M0, m M1, H'
+      defn  = 'H = int (m v_par^2/2 + mu B + q phi) f, '//LIN//'H = m M2/2 + q n_0 phi '// &
+              '(phi not gyroaveraged, as in Gkeyll; the quadratic q phi delta n is left out)'
+      units = 'M0: n_0, mM1: n_0 m_i c_s, H: n_0 T_e'
+    CASE DEFAULT
+      ERROR STOP '>> ERROR << diagnostics: unknown gk moment'
+    END SELECT
+  END SUBROUTINE moment_set
+
+  !> The gk moment file mname of species ia, on the full grid (rank 0), from
+  !! the gathered basic moments b(1:6,ky,kx,z) = M0, M1, M2par, M2perp, M3par,
+  !! M3perp (compute_gk_moments) and phi(ky,kx,z). out(c,ky,kx,z).
+  SUBROUTINE build_moment(mname, ia, b, phi, out)
+    USE species,    ONLY: tau, sigma, q
+    USE processing, ONLY: GKM_M0, GKM_M1, GKM_M2PAR, GKM_M2PERP, GKM_M3PAR, GKM_M3PERP
+    CHARACTER(len=*), INTENT(IN) :: mname
+    INTEGER,          INTENT(IN) :: ia
+    COMPLEX(xp),      INTENT(IN) :: b(:,:,:,:), phi(:,:,:)
+    COMPLEX(xp), ALLOCATABLE, INTENT(OUT) :: out(:,:,:,:)
+    REAL(xp) :: v2, m
+    INTEGER  :: n2, n3, n4
+    n2 = SIZE(b,2); n3 = SIZE(b,3); n4 = SIZE(b,4)
+    v2 = tau(ia)/sigma(ia)**2   ! (v_th,a/c_s)^2 = T_0/m in c_s^2
+    m  = sigma(ia)**2           ! m_a/m_i
+    SELECT CASE (TRIM(mname))
+    CASE ('M0');     ALLOCATE(out(1,n2,n3,n4)); out(1,:,:,:) = b(GKM_M0,:,:,:)
+    CASE ('M1');     ALLOCATE(out(1,n2,n3,n4)); out(1,:,:,:) = b(GKM_M1,:,:,:)
+    CASE ('M2par');  ALLOCATE(out(1,n2,n3,n4)); out(1,:,:,:) = b(GKM_M2PAR,:,:,:)
+    CASE ('M2perp'); ALLOCATE(out(1,n2,n3,n4)); out(1,:,:,:) = b(GKM_M2PERP,:,:,:)
+    CASE ('M2');     ALLOCATE(out(1,n2,n3,n4)); out(1,:,:,:) = b(GKM_M2PAR,:,:,:) + b(GKM_M2PERP,:,:,:)
+    CASE ('M3par');  ALLOCATE(out(1,n2,n3,n4)); out(1,:,:,:) = b(GKM_M3PAR,:,:,:)
+    CASE ('M3perp'); ALLOCATE(out(1,n2,n3,n4)); out(1,:,:,:) = b(GKM_M3PERP,:,:,:)
+    CASE ('M3');     ALLOCATE(out(1,n2,n3,n4)); out(1,:,:,:) = b(GKM_M3PAR,:,:,:) + b(GKM_M3PERP,:,:,:)
+    CASE ('M0M1M2')
+      ALLOCATE(out(3,n2,n3,n4))
+      out(1,:,:,:) = b(GKM_M0,:,:,:); out(2,:,:,:) = b(GKM_M1,:,:,:)
+      out(3,:,:,:) = b(GKM_M2PAR,:,:,:) + b(GKM_M2PERP,:,:,:)
+    CASE ('M0M1M2M3')
+      ALLOCATE(out(4,n2,n3,n4))
+      out(1,:,:,:) = b(GKM_M0,:,:,:); out(2,:,:,:) = b(GKM_M1,:,:,:)
+      out(3,:,:,:) = b(GKM_M2PAR,:,:,:) + b(GKM_M2PERP,:,:,:)
+      out(4,:,:,:) = b(GKM_M3PAR,:,:,:) + b(GKM_M3PERP,:,:,:)
+    CASE ('M0M1M2parM2perp')
+      ALLOCATE(out(4,n2,n3,n4)); out = b(1:4,:,:,:)
+    CASE ('M0M1M2parM2perpM3parM3perp')
+      ALLOCATE(out(6,n2,n3,n4)); out = b(1:6,:,:,:)
+    CASE ('MaxwellianMoments')
+      ALLOCATE(out(3,n2,n3,n4))
+      out(1,:,:,:) = b(GKM_M0,:,:,:); out(2,:,:,:) = b(GKM_M1,:,:,:)
+      out(3,:,:,:) = (b(GKM_M2PAR,:,:,:) + b(GKM_M2PERP,:,:,:))/3._xp - v2*b(GKM_M0,:,:,:)
+    CASE ('BiMaxwellianMoments')
+      ALLOCATE(out(4,n2,n3,n4))
+      out(1,:,:,:) = b(GKM_M0,:,:,:); out(2,:,:,:) = b(GKM_M1,:,:,:)
+      out(3,:,:,:) = b(GKM_M2PAR,:,:,:) - v2*b(GKM_M0,:,:,:)
+      out(4,:,:,:) = 0.5_xp*b(GKM_M2PERP,:,:,:) - v2*b(GKM_M0,:,:,:)
+    CASE ('HamiltonianMoments')
+      ALLOCATE(out(3,n2,n3,n4))
+      out(1,:,:,:) = b(GKM_M0,:,:,:); out(2,:,:,:) = m*b(GKM_M1,:,:,:)
+      out(3,:,:,:) = 0.5_xp*m*(b(GKM_M2PAR,:,:,:) + b(GKM_M2PERP,:,:,:)) + q(ia)*phi
+    CASE DEFAULT
+      ERROR STOP '>> ERROR << diagnostics: unknown gk moment'
+    END SELECT
+  END SUBROUTINE build_moment
 
   !> Grid and metric data (the gathers are collective, the writes on the
   !! ranks where out_header_writer() is true).
@@ -493,7 +586,7 @@ CONTAINS
 
   !> Split output: <sim>-geometry.h5, the metric and the map of the flux tube
   !! to (R, Z, toroidal angle) used to draw it on the torus (e.g. with
-  !! postgkyl's map_to_torus_* through scripts/python_utilities/gyacomo_torus.py):
+  !! postgkyl's map_to_torus_* through pgyac torus, python/postgyac):
   !!   R(x,y,z)   = R(z)   + x rho_star dRdx(z)     (e_x = d(R,Z)/dx at fixed y,z)
   !!   Z(x,y,z)   = Z(z)   + x rho_star dZdx(z)
   !!   phi(x,y,z) = phi(z) + x rho_star dphidx(z) + y rho_star dphidy
@@ -509,14 +602,14 @@ CONTAINS
                         C_y, C_xy, Npol
     USE units,    ONLY: R_ref, B_ref, T_ref, m_ref, q_ref, r_s0
     USE parallel, ONLY: gather_z
-    USE output,   ONLY: out_is_split, out_write_geometry
+    USE output,   ONLY: out_write_geometry
     IMPLICIT NONE
     INTEGER, PARAMETER :: NG = 23
     CHARACTER(len=16) :: names(NG)
+    CHARACTER(len=96) :: descs(NG)
     REAL(xp) :: vals(total_nz, NG)
     REAL(xp) :: r0, dq_dx, cy_map, rho_star
     INTEGER  :: k
-    IF (.NOT. out_is_split()) RETURN
     names = (/'gxx        ','gxy        ','gxz        ','gyy        ','gyz        ', &
               'gzz        ','hatB       ','dBdx       ','dBdy       ','dBdz       ', &
               'Jacobian   ','gradz_coeff','dlnBdz     ','zeta       ','theta      ', &
@@ -543,7 +636,18 @@ CONTAINS
     rho_star = -1._xp
     IF ((R_ref .GT. 0._xp) .AND. (B_ref .GT. 0._xp) .AND. (T_ref .GT. 0._xp) .AND. &
         (m_ref .GT. 0._xp) .AND. (q_ref .GT. 0._xp)) rho_star = r_s0/R_ref
-    CALL out_write_geometry(names, vals, &
+    descs = (/ CHARACTER(len=96) :: &
+      'contravariant metric g^xx', 'contravariant metric g^xy', 'contravariant metric g^xz', &
+      'contravariant metric g^yy', 'contravariant metric g^yz', 'contravariant metric g^zz', &
+      'normalized magnetic field strength hatB', 'dB/dx', 'dB/dy', 'dB/dz', &
+      'Jacobian of the (x,y,z) coordinates', 'coefficient of the parallel derivative', &
+      'd ln B/dz', 'toroidal angle zeta (vmec; z otherwise)', 'poloidal angle theta (vmec; z otherwise)', &
+      'dx/dR (grad x . e_R)', 'dx/dZ (grad x . e_Z)', &
+      'major radius R of the reference field line [L_ref]', 'height Z of the reference field line [L_ref]', &
+      'dR/dx at fixed (y,z): R(x) = R + x rho_star dRdx', 'dZ/dx at fixed (y,z): Z(x) = Z + x rho_star dZdx', &
+      'toroidal angle of the reference field line, phi = q0 z [rad]', &
+      'dphi/dx at fixed (y,z): phi(x,y) = phi + x rho_star dphidx + y rho_star dphidy' /)
+    CALL out_write_geometry(names, descs, vals, &
          (/'q0        ','shear     ','eps       ','L_ref     ','r0        ','dq_dx     ', &
            'C_y       ','C_xy      ','dphidy    ','rho_star  ','Npol      '/), &
          (/q0, shear, eps, major_R, r0, dq_dx, cy_map, C_xy, -1._xp/cy_map, rho_star, REAL(Npol,xp)/), &
@@ -558,46 +662,6 @@ CONTAINS
     END SUBROUTINE put
   END SUBROUTINE write_geometry_file
 
-  !! This routine outputs only txt file 0D data (flux and time)
-  SUBROUTINE diagnose_txtonly(kstep)
-    USE basic
-    USE processing,      ONLY: pflux_x, hflux_x, compute_radial_transport, compute_radial_heatflux
-    USE parallel,        ONLY: my_id
-    USE futils,          ONLY: attach
-    USE adaptive_dt,     ONLY: use_adaptive_dt, adaptive_dt_finalize_output
-    USE output,          ONLY: out_close_begin, out_close_end, out_header_writer, fidres
-    IMPLICIT NONE
-    INTEGER, INTENT(in) :: kstep
-    IF (kstep .EQ. 0) THEN
-      ! open the time trace text file on a unit we own
-      IF (my_id .EQ. 0) &
-        OPEN(lu_ttr, file=TRIM(ttrfile0)//'.txt', form='formatted', status='replace')
-      iframe5d = 0
-    ENDIF
-    IF (kstep .GE. 0) THEN
-      ! output the transport in a txt file
-      IF ( nsave_0d .GT. 0 ) THEN
-       IF ( is_due(nsave_0d, dtsave_0d) ) THEN
-        CALL compute_radial_transport
-        CALL compute_radial_heatflux
-        IF (my_id .EQ. 0) &
-          WRITE(lu_ttr,*) time, pflux_x(1), hflux_x(1)
-       END IF
-      END IF
-    !! Save the last state
-    ELSEIF (kstep .EQ. -1) THEN
-      IF (my_id .EQ. 0) CLOSE(lu_ttr)
-      ! only the 5d output is kept from the full mode
-      nsave_0d = 0; nsave_2d = 0; nsave_3d = 0; nsave_5d = 1
-      CALL open_output
-      CALL diagnose_5d
-      CALL out_close_begin
-      IF (out_header_writer()) THEN
-        IF (use_adaptive_dt) CALL adaptive_dt_finalize_output(fidres)
-      ENDIF
-      CALL out_close_end
-    ENDIF
-  END SUBROUTINE diagnose_txtonly
 
   !!-------------- Auxiliary routines -----------------!!
   SUBROUTINE diagnose_0d
@@ -608,42 +672,37 @@ CONTAINS
     USE adaptive_dt,   ONLY: use_adaptive_dt, dt_est, omega_nl
     USE model,         ONLY: PARNL
     USE nonlinear,     ONLY: compute_parnl_budget, parnl_W, parnl_dWdt
-    USE output,        ONLY: out_point, out_push, out_is_split, out_io_seconds
+    USE output,        ONLY: out_point, out_push, out_io_seconds
     IMPLICIT NONE
     REAL(xp) :: prof(15)
-    INTEGER  :: np
+    INTEGER  :: np, ia
+    CALL out_point
     ! Time measurement data
-    prof(1:13) = (/chrono_mrhs%ttot, chrono_advf%ttot, chrono_clos%ttot, chrono_ghst%ttot, &
+    prof(1:14) = (/chrono_mrhs%ttot, chrono_advf%ttot, chrono_clos%ttot, chrono_ghst%ttot, &
                    chrono_coll%ttot, chrono_pois%ttot, chrono_sapj%ttot, chrono_chck%ttot, &
                    chrono_diag%ttot, chrono_grad%ttot, chrono_napj%ttot, chrono_ExBs%ttot, &
-                   chrono_step%ttot/)
-    np = 13
+                   chrono_step%ttot, REAL(out_io_seconds(),xp)/)
+    np = 14
 #ifdef TEST_SVD
     np = np + 1; prof(np) = chrono_CLA%ttot
 #endif
-    IF (out_is_split()) THEN
-      np = np + 1; prof(np) = REAL(out_io_seconds(),xp)
-    ENDIF
-    CALL out_point('profiler')
     CALL out_push(id_prof, prof(1:np))
-    ! Processing data
-    CALL out_point('var0d')
-    ! Ion transport data
-    IF (write_gamma) THEN
-      CALL compute_radial_transport
-      CALL out_push(id_gflux, gflux_x)
-      CALL out_push(id_pflux, pflux_x)
-    ENDIF
-    IF (write_hf) THEN
-      CALL compute_radial_heatflux
-      CALL out_push(id_hflux, hflux_x)
-    ENDIF
+    ! Transport
+    CALL compute_radial_transport
+    CALL compute_radial_heatflux
+    DO ia = 1, SIZE(id_gflux)
+      CALL out_push(id_gflux(ia), gflux_x(ia:ia))
+      CALL out_push(id_pflux(ia), pflux_x(ia:ia))
+      CALL out_push(id_hflux(ia), hflux_x(ia:ia))
+    ENDDO
     ! Budget of the parallel nonlinearity in sum |N|^2 of each species (one
-    ! more evaluation of the term per 0d output)
+    ! more evaluation of the term per sample)
     IF (TRIM(PARNL) .NE. 'none') THEN
       CALL compute_parnl_budget
-      CALL out_push(id_parnlW,  parnl_W)
-      CALL out_push(id_parnldW, parnl_dWdt)
+      DO ia = 1, SIZE(id_parnlW)
+        CALL out_push(id_parnlW(ia),  parnl_W(ia:ia))
+        CALL out_push(id_parnldW(ia), parnl_dWdt(ia:ia))
+      ENDDO
     ENDIF
     ! Adaptive time step data (dt is the one that produced this state, the
     ! limit and CFL frequency those of the state the step started from)
@@ -661,127 +720,79 @@ CONTAINS
   END SUBROUTINE diagnose_0d
 
   SUBROUTINE diagnose_2d
-    USE prec_const
-    USE basic
-    USE fields, ONLY: phi, psi, dBpar, moments
-    USE array,  ONLY: Napjz,dens,upar,temp
-    USE grid, ONLY: CONTAINSp0, ip0,ij0, local_na, total_na,&
-         total_np, total_nj, total_nky, total_nkx, total_nz, &
-         local_np, local_nky, local_nkx, local_nz, &
-         ngz_o2, iz_obmp
-    USE time_integration, ONLY: moment_tlevel
-    USE processing, ONLY: compute_fluid_moments, compute_Napjz_spectrum
-    USE model,      ONLY: EM, BPAR
-    USE output,     ONLY: out_frame_begin, out_frame_end, out_put_frame
-    IMPLICIT NONE
-    COMPLEX(xp), DIMENSION(local_na,local_nky,local_nkx,local_nz) :: Na00_
-    COMPLEX(xp), DIMENSION(total_nky,total_nkx,total_nz)          :: f3
-    COMPLEX(xp), DIMENSION(total_na,total_nky,total_nkx,total_nz) :: f4
-    COMPLEX(xp), DIMENSION(total_na,total_np,total_nj,total_nz)   :: fpj
-    CALL out_frame_begin(2)
-    ! Write current EM fields
-    IF (write_phi) THEN
-      CALL gather_kykxz(phi(:,:,(1+ngz_o2):(local_nz+ngz_o2)), f3)
-      CALL out_put_frame(f2_phi, f3(:,:,iz_obmp))
-    ENDIF
-    IF (write_phi.AND.EM) THEN
-      CALL gather_kykxz(psi(:,:,(1+ngz_o2):(local_nz+ngz_o2)), f3)
-      CALL out_put_frame(f2_psi, f3(:,:,iz_obmp))
-    ENDIF
-    IF (write_phi.AND.BPAR) THEN
-      CALL gather_kykxz(dBpar(:,:,(1+ngz_o2):(local_nz+ngz_o2)), f3)
-      CALL out_put_frame(f2_dbpar, f3(:,:,iz_obmp))
-    ENDIF
-    IF (write_Na00) THEN
-      CALL compute_Napjz_spectrum
-      IF (CONTAINSp0) THEN
-        ! gyrocenter density
-        Na00_    = moments(:,ip0,ij0,:,:,(1+ngz_o2):(local_nz+ngz_o2),moment_tlevel)
-      ELSE
-        Na00_    = 0._xp
-      ENDIF
-      CALL gather_akykxz(Na00_, f4)
-      CALL out_put_frame(f2_na00, f4(:,:,:,iz_obmp))
-      ! <<Napj>x>y spectrum
-      CALL gather_apjz(Napjz, fpj)
-      CALL out_put_frame(f2_napj, fpj(:,:,:,iz_obmp))
-    ENDIF
-    !! Fuid moments
-    IF (write_dens .OR. write_fvel .OR. write_temp) &
-    CALL compute_fluid_moments
-    IF (write_dens) THEN
-      CALL gather_akykxz(dens, f4); CALL out_put_frame(f2_dens, f4(:,:,:,iz_obmp))
-    ENDIF
-    IF (write_fvel) THEN
-      CALL gather_akykxz(upar, f4); CALL out_put_frame(f2_upar, f4(:,:,:,iz_obmp))
-    ENDIF
-    IF (write_temp) THEN
-      CALL gather_akykxz(temp, f4); CALL out_put_frame(f2_temp, f4(:,:,:,iz_obmp))
-    ENDIF
-    CALL out_frame_end(2)
+    CALL write_field_frame(2)
   END SUBROUTINE diagnose_2d
 
   SUBROUTINE diagnose_3d
-    USE basic
-    USE fields, ONLY: phi, psi, dBpar, moments
-    USE array,  ONLY: Napjz,dens,upar,uper,Tpar,Tper,temp
-    USE grid, ONLY: CONTAINSp0, ip0,ij0, local_na, total_na,&
-                    total_np, total_nj, total_nky, total_nkx, total_nz, &
-                    local_np, local_nky, local_nkx, local_nz, &
-                    ngz_o2
-    USE time_integration, ONLY: moment_tlevel
-    USE prec_const
-    USE processing, ONLY: compute_fluid_moments, compute_Napjz_spectrum
+    CALL write_field_frame(3)
+  END SUBROUTINE diagnose_3d
+
+  !> A 2d (outboard midplane, z = z(iz_obmp)) or 3d frame: the fields, and
+  !! per species its gk moments (diag_moments of &SPECIES) and |N^pj|^2
+  !! spectrum. The gathers are collective; the files are written on rank 0.
+  SUBROUTINE write_field_frame(kind)
+    USE fields, ONLY: phi, psi, dBpar
+    USE array,  ONLY: Napjz, gk_moms
+    USE grid,   ONLY: total_na, total_np, total_nj, total_nky, total_nkx, total_nz, &
+                      local_nz, ngz_o2, iz_obmp
+    USE species,    ONLY: diag_moments, num_diag_moments
+    USE processing, ONLY: compute_gk_moments, compute_Napjz_spectrum, GKM_N
     USE model,      ONLY: EM, BPAR
     USE output,     ONLY: out_frame_begin, out_frame_end, out_put_frame
-    IMPLICIT NONE
-    COMPLEX(xp), DIMENSION(local_na,local_nky,local_nkx,local_nz) :: Na00_
-    COMPLEX(xp), DIMENSION(total_nky,total_nkx,total_nz)          :: f3
-    COMPLEX(xp), DIMENSION(total_na,total_nky,total_nkx,total_nz) :: f4
-    COMPLEX(xp), DIMENSION(total_na,total_np,total_nj,total_nz)   :: fpj
-    CALL out_frame_begin(3)
-    ! Write current EM fields
-    IF (write_phi) THEN
-      CALL gather_kykxz(phi(:,:,(1+ngz_o2):(local_nz+ngz_o2)), f3)
-      CALL out_put_frame(f3_phi, f3)
-    ENDIF
-    IF (write_phi.AND.EM) THEN
+    INTEGER, INTENT(IN) :: kind
+    COMPLEX(xp), ALLOCATABLE :: phi_f(:,:,:), f3(:,:,:), b(:,:,:,:), fpj(:,:,:,:), mom(:,:,:,:)
+    INTEGER :: ia, k
+    ALLOCATE(phi_f(total_nky,total_nkx,total_nz), f3(total_nky,total_nkx,total_nz))
+    ALLOCATE(b(GKM_N,total_nky,total_nkx,total_nz), fpj(total_na,total_np,total_nj,total_nz))
+    CALL out_frame_begin(kind)
+    ! fields: phi (field), psi (apar), dBpar (dbpar)
+    CALL gather_kykxz(phi(:,:,(1+ngz_o2):(local_nz+ngz_o2)), phi_f)
+    CALL put_field(f2_phi, f3_phi, phi_f)
+    IF (EM) THEN
       CALL gather_kykxz(psi(:,:,(1+ngz_o2):(local_nz+ngz_o2)), f3)
-      CALL out_put_frame(f3_psi, f3)
+      CALL put_field(f2_psi, f3_psi, f3)
     ENDIF
-    IF (write_phi.AND.BPAR) THEN
+    IF (BPAR) THEN
       CALL gather_kykxz(dBpar(:,:,(1+ngz_o2):(local_nz+ngz_o2)), f3)
-      CALL out_put_frame(f3_dbpar, f3)
+      CALL put_field(f2_dbpar, f3_dbpar, f3)
     ENDIF
-    IF (write_Na00) THEN
-      CALL compute_Napjz_spectrum
-      IF (CONTAINSp0) THEN
-        ! gyrocenter density
-        Na00_    = moments(:,ip0,ij0,:,:,(1+ngz_o2):(local_nz+ngz_o2),moment_tlevel)
+    ! per species: gk moments and the <<Napj>x>y spectrum
+    CALL compute_gk_moments
+    CALL compute_Napjz_spectrum
+    CALL gather_apjz(Napjz, fpj)
+    DO ia = 1, total_na
+      DO k = 1, GKM_N
+        CALL gather_kykxz(gk_moms(ia,k,:,:,:), f3)
+        b(k,:,:,:) = f3
+      ENDDO
+      DO k = 1, num_diag_moments(ia)
+        CALL build_moment(diag_moments(k,ia), ia, b, phi_f, mom)
+        IF (kind .EQ. 2) THEN
+          CALL out_put_frame(f2_mom(k,ia), mom(:,:,:,iz_obmp))
+        ELSE
+          CALL out_put_frame(f3_mom(k,ia), mom)
+        ENDIF
+        DEALLOCATE(mom)
+      ENDDO
+      IF (kind .EQ. 2) THEN
+        CALL out_put_frame(f2_napj(ia), fpj(ia:ia,:,:,iz_obmp))
       ELSE
-        Na00_    = 0._xp
+        CALL out_put_frame(f3_napjz(ia), fpj(ia:ia,:,:,:))
       ENDIF
-      CALL gather_akykxz(Na00_, f4); CALL out_put_frame(f3_na00, f4)
-      ! <<Napj>x>y spectrum
-      CALL gather_apjz(Napjz, fpj);  CALL out_put_frame(f3_napjz, fpj)
-    ENDIF
-    !! Fuid moments
-    IF (write_dens .OR. write_fvel .OR. write_temp) &
-    CALL compute_fluid_moments
-    IF (write_dens) THEN
-      CALL gather_akykxz(dens, f4); CALL out_put_frame(f3_dens, f4)
-    ENDIF
-    IF (write_fvel) THEN
-      CALL gather_akykxz(upar, f4); CALL out_put_frame(f3_upar, f4)
-      CALL gather_akykxz(uper, f4); CALL out_put_frame(f3_uper, f4)
-    ENDIF
-    IF (write_temp) THEN
-      CALL gather_akykxz(Tpar, f4); CALL out_put_frame(f3_tpar, f4)
-      CALL gather_akykxz(Tper, f4); CALL out_put_frame(f3_tper, f4)
-      CALL gather_akykxz(temp, f4); CALL out_put_frame(f3_temp, f4)
-    ENDIF
-    CALL out_frame_end(3)
-  END SUBROUTINE diagnose_3d
+    ENDDO
+    CALL out_frame_end(kind)
+    DEALLOCATE(phi_f, f3, b, fpj)
+  CONTAINS
+    SUBROUTINE put_field(id2, id3, f)
+      INTEGER,     INTENT(IN) :: id2, id3
+      COMPLEX(xp), INTENT(IN) :: f(:,:,:)
+      IF (kind .EQ. 2) THEN
+        CALL out_put_frame(id2, f(:,:,iz_obmp))
+      ELSE
+        CALL out_put_frame(id3, f)
+      ENDIF
+    END SUBROUTINE put_field
+  END SUBROUTINE write_field_frame
 
   SUBROUTINE diagnose_5d
     USE basic,  ONLY: cstep
@@ -794,7 +805,7 @@ CONTAINS
     USE prec_const, ONLY: xp
     IMPLICIT NONE
     CALL out_frame_begin(5)
-    IF (write_Napj) CALL write_field5d(moments)
+    CALL write_field5d(moments)
     last_5d_cstep = cstep
     CALL out_frame_end(5)
   CONTAINS
@@ -805,13 +816,23 @@ CONTAINS
       field_sub  = field(1:total_na,(1+ngp/2):(local_np+ngp/2),(1+ngj/2):(local_nj+ngj/2),&
                             1:local_nky,1:local_nkx,(1+ngz_o2):(local_nz+ngz_o2),1)
       IF (num_procs .EQ. 1) THEN
-        CALL out_put_moments(field_sub, input_fname)
+        CALL put(field_sub)
       ELSE
         field_full = 0;
         CALL gather_pjxyz(field_sub,field_full,total_na,local_np,total_np,total_nj,local_nky,total_nky,total_nkx,local_nz,total_nz)
-        CALL out_put_moments(field_full, input_fname)
+        CALL put(field_full)
       ENDIF
     END SUBROUTINE write_field5d
+    !> The checkpoint, with the state of the adaptive step controller
+    SUBROUTINE put(full)
+      USE adaptive_dt, ONLY: use_adaptive_dt, dt_min, n_failures
+      COMPLEX(xp), INTENT(IN) :: full(:,:,:,:,:,:)
+      IF (use_adaptive_dt) THEN
+        CALL out_put_moments(full, input_fname, dt_min, n_failures)
+      ELSE
+        CALL out_put_moments(full, input_fname)
+      ENDIF
+    END SUBROUTINE put
   END SUBROUTINE diagnose_5d
 
   !---------------------------------------------------------- gather helpers
@@ -897,32 +918,28 @@ CONTAINS
 
 
 
-  !> Whether an output with the given cadence is due at the current step.
-  !! With a fixed dt the cadence is the step count nsave (= CEILING(dtsave/dt))
-  !! as it always was. With an adaptive dt the step count means nothing, so
-  !! the output is due when the step that just ended crossed a multiple of
-  !! dtsave: the samples then stay about dtsave apart in time whatever dt does.
-  !! nsave <= 0 disables the output in both cases.
-  LOGICAL FUNCTION is_due(nsave, dtsave)
-    USE basic,       ONLY: cstep, time, dt
-    USE adaptive_dt, ONLY: use_adaptive_dt
+  !> Whether an output of a kind ('0d', '2d', '3d', '5d') is due at the
+  !! current step: the step that just ended crossed a multiple of its period
+  !! (basic::output_period, from TIME_STEPPING), so that the outputs stay on
+  !! the same time grid whatever dt does, across restarts too. At t = 0 all
+  !! of them are due. A period <= 0 turns the output off.
+  LOGICAL FUNCTION is_due(kind)
+    USE basic, ONLY: time, dt, output_period
     IMPLICIT NONE
-    INTEGER,  INTENT(IN) :: nsave
-    REAL(xp), INTENT(IN) :: dtsave
-    REAL(xp) :: eps
-    IF (nsave .LE. 0) THEN
+    CHARACTER(len=*), INTENT(IN) :: kind
+    REAL(xp) :: per, eps
+    per = output_period(kind)
+    IF (per .LE. 0._xp) THEN
       is_due = .FALSE.
-    ELSE IF (use_adaptive_dt) THEN
-      eps    = 1.0e-6_xp*dtsave
-      is_due = FLOOR((time+eps)/dtsave) .NE. FLOOR((time-dt+eps)/dtsave)
     ELSE
-      is_due = MOD(cstep, nsave) .EQ. 0
+      eps    = 1.0e-6_xp*per
+      is_due = FLOOR((time+eps)/per) .NE. FLOOR((time-dt+eps)/per)
     ENDIF
   END FUNCTION is_due
 
   SUBROUTINE diag_outputinputs(fid)
     !
-    !    Write the input parameters to the results_xx.h5 file
+    !    Write the input parameters to the output header
     !
     USE prec_const
     USE futils, ONLY: attach, creatd
@@ -932,31 +949,10 @@ CONTAINS
     WRITE(str,'(a)') '/data/input/diagnostics'
     CALL creatd(fid, 0,(/0/),TRIM(str),'Diagnostics Parameters Input')
     CALL attach(fid, TRIM(str), "write_doubleprecision", write_doubleprecision)
-    CALL attach(fid, TRIM(str), "nsave_0d", nsave_0d)
-    CALL attach(fid, TRIM(str), "nsave_1d", nsave_1d)
-    CALL attach(fid, TRIM(str), "nsave_2d", nsave_2d)
-    CALL attach(fid, TRIM(str), "nsave_3d", nsave_3d)
-    CALL attach(fid, TRIM(str), "nsave_5d", nsave_5d)
-    CALL attach(fid, TRIM(str), "write_gamma", write_gamma)
-    CALL attach(fid, TRIM(str),    "write_hf",    write_hf)
-    CALL attach(fid, TRIM(str),   "write_phi",   write_phi)
-    CALL attach(fid, TRIM(str),  "write_Na00",  write_Na00)
-    CALL attach(fid, TRIM(str),  "write_Napj",  write_Napj)
-    CALL attach(fid, TRIM(str),  "write_Sapj",  write_Sapj)
-    CALL attach(fid, TRIM(str),  "write_dens",  write_dens)
-    CALL attach(fid, TRIM(str),  "write_fvel",  write_fvel)
-    CALL attach(fid, TRIM(str),  "write_temp",  write_temp)
-    CALL attach(fid, TRIM(str),  "dtsave_0d",   dtsave_0d)
-    CALL attach(fid, TRIM(str),  "dtsave_2d",   dtsave_2d)
-    CALL attach(fid, TRIM(str),  "dtsave_3d",   dtsave_3d)
-    CALL attach(fid, TRIM(str),  "dtsave_5d",   dtsave_5d)
-    CALL attach(fid, TRIM(str),  "diag_mode",   TRIM(diag_mode))
-    CALL attach(fid, TRIM(str),  "output_style",TRIM(output_style))
-    CALL attach(fid, TRIM(str),  "output_dir",  TRIM(output_dir))
-    CALL attach(fid, TRIM(str),  "sim_name",    TRIM(sim_name))
-    CALL attach(fid, TRIM(str),  "flush_every", flush_every)
-    CALL attach(fid, TRIM(str),  "flush_seconds", flush_seconds)
-
+    CALL attach(fid, TRIM(str), "output_dir",    TRIM(output_dir))
+    CALL attach(fid, TRIM(str), "sim_name",      TRIM(sim_name))
+    CALL attach(fid, TRIM(str), "flush_every",   flush_every)
+    CALL attach(fid, TRIM(str), "flush_seconds", flush_seconds)
   END SUBROUTINE diag_outputinputs
 
 

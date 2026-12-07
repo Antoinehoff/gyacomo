@@ -2,18 +2,21 @@
 import os
 import subprocess
 
+import glob
+
 import h5py
 import numpy as np
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 WORK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "work")
 
-ZPINCH_DECK = """&BASIC
-  nrun       = 99999999
-  dt         = {dt}
-  tmax       = {tmax}
-  maxruntime = 72000
-  job2load   = -1
+ZPINCH_DECK = """&TIME_STEPPING
+  t_end             = {tmax}
+  num_frames        = 0
+  int_diag_calc_num = {nsamples}
+  time_stepper      = 'RK4'
+  dt                = {dt}
+  max_runtime       = 72000
 /
 &GRID
   pmax   = {pmax}
@@ -30,20 +33,7 @@ ZPINCH_DECK = """&BASIC
   geom   = 'z-pinch'
 /
 &DIAGNOSTICS
-  dtsave_0d = {dtsave}
-  dtsave_1d = -1
-  dtsave_2d = -1
-  dtsave_3d = -1
-  dtsave_5d = -1
   write_doubleprecision = .t.
-  write_gamma = .f.
-  write_hf    = .f.
-  write_phi   = .f.
-  write_Na00  = .f.
-  write_Napj  = .f.
-  write_dens  = .f.
-  write_fvel  = .f.
-  write_temp  = .f.
 /
 &MODEL
   LINEARITY = 'linear'
@@ -66,7 +56,7 @@ ZPINCH_DECK = """&BASIC
   nmax = 0
 /
 &SPECIES
- name_ = 'ions'
+ name_ = 'ion'
  tau_  = {tau_i}
  sigma_= 1.0
  q_    = 1.0
@@ -74,7 +64,7 @@ ZPINCH_DECK = """&BASIC
  k_T_  = {k_t}
 /
 &SPECIES
- name_ = 'electrons'
+ name_ = 'elc'
  tau_  = 1.0
  sigma_= {sigma_e}
  q_    =-1.0
@@ -93,9 +83,6 @@ ZPINCH_DECK = """&BASIC
   init_background  = 0.0
   init_noiselvl    = 0.005
   iseed            = 42
-/
-&TIME_INTEGRATION
-  numerical_scheme = 'RK4'
 /
 &LINEAR_GROWTH
   LIN_GROWTH  = .t.
@@ -136,6 +123,7 @@ def run_zpinch(name, workdir=WORK, **options):
     tmax and the last growth rate measurement is returned.
     """
     params = dict(ZPINCH_DEFAULTS, **options)
+    params["nsamples"] = max(1, int(round(params["tmax"] / params["dtsave"])))
     params["gk_co"] = logical(params["gk_co"])
     params["interspecies"] = logical(params["interspecies"])
     rundir = os.path.join(workdir, name)
@@ -150,21 +138,22 @@ def run_zpinch(name, workdir=WORK, **options):
         params["mat_file"] = "matrices.h5"
     with open(os.path.join(rundir, "fort_00.90"), "w") as f:
         f.write(ZPINCH_DECK.format(**params))
-    output = os.path.join(rundir, "outputs_00.h5")
-    if os.path.exists(output):
-        os.remove(output)
+    output = os.path.join(rundir, "outputs")   # a new run moves an old output aside
     with open(os.path.join(rundir, "out_00.txt"), "w") as log:
-        result = subprocess.run([executable(), "0"], cwd=rundir, stdout=log,
+        result = subprocess.run([executable(), "-i", "fort_00.90"], cwd=rundir, stdout=log,
                                 stderr=subprocess.STDOUT)
-    if result.returncode != 0 or not os.path.exists(output):
+    if result.returncode != 0 or not os.path.exists(os.path.join(output, "gyacomo-lin_gamma.h5")):
         raise RuntimeError(f"GYACOMO failed in {rundir}, see out_00.txt")
     return read_growth(output)
 
 
 def read_growth(output):
-    """(ky, gamma, omega) of the last growth rate measurement."""
-    with h5py.File(output, "r") as f:
+    """(ky, gamma, omega) of the last growth rate measurement of an output folder."""
+    header = sorted(glob.glob(os.path.join(output, "gyacomo-header_*.h5")))[-1]
+    with h5py.File(header, "r") as f:
         ky = f["data/grid/coordky"][:]
-        gamma = f["data/var0d/lin_gamma"][-1]
-        omega = f["data/var0d/lin_omega"][-1]
+    with h5py.File(os.path.join(output, "gyacomo-lin_gamma.h5"), "r") as f:
+        gamma = f["DataStruct/data"][-1]
+    with h5py.File(os.path.join(output, "gyacomo-lin_omega.h5"), "r") as f:
+        omega = f["DataStruct/data"][-1]
     return ky, gamma, omega

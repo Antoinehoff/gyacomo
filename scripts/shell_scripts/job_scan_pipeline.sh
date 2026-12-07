@@ -67,10 +67,10 @@ do
             -v "P1=${P_1}" -v "A1=${A_1[i]}" -v "L1=${L_1}" \
             -v "P2=${P_2}" -v "A2=${A_2[j]}" -v "L2=${L_2}" \
             -v "TM=$Tm_" -v "TR=$RT_gyaco" '{ 
-             if (NR == 04) print "  tmax        = "TM;
-        else if (NR == 05) print "  maxruntime  = "TR;
-        else if (NR == 09) print "  pmax        = "P_;
-        else if (NR == 10) print "  jmax        = "J_;
+             if ($1 == "t_end")       print "  t_end       = "TM;
+        else if ($1 == "max_runtime") print "  max_runtime = "TR;
+        else if ($1 == "pmax")        print "  pmax        = "P_;
+        else if ($1 == "jmax")        print "  jmax        = "J_;
         else if (NR == L1) print "  "P1"        = "A1" ! Scanned";
         else if (NR == L2) print "  "P2"        = "A2" ! Scanned";
         else print $0}' ../fort_00.90 > fort_00.90

@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "postgyac"
+version = "0.1.0"
+description = "postgkyl for GYACOMO: the pgkyl command and API, plus GYACOMO metadata and verbs"
+readme = "README.md"
+requires-python = ">=3.10"
+# postgkyl (2.0.x) is expected in the environment: it is not declared here so
+# that pip never replaces the postgkyl you use. postgyac checks it at import.
+dependencies = []
+
+[project.scripts]
+pgyac = "postgyac.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

@@ -24,13 +24,11 @@ MODULE time_integration
 CONTAINS
 
   SUBROUTINE time_integration_readinputs
-    ! Read the input parameters
+    ! The scheme is time_stepper of the TIME_STEPPING namelist (basic module)
     USE prec_const
-    USE basic, ONLY : lu_in
+    USE basic, ONLY : time_stepper
     IMPLICIT NONE
-    NAMELIST /TIME_INTEGRATION/ numerical_scheme
-
-    READ(lu_in,time_integration)
+    numerical_scheme = time_stepper
     CALL set_numerical_scheme
   END SUBROUTINE time_integration_readinputs
 
@@ -63,9 +61,9 @@ CONTAINS
       CALL RK3
     CASE ('SSP_RK3')
       CALL SSP_RK3
-    ! Embedded pairs. NOTE: these are integrated at the fixed dt of the BASIC
-    ! namelist using the higher order weights b_E(:,1). The step size is not
-    ! adapted: the embedded estimate b_E(:,2) is stored but not used.
+    ! Embedded pairs. NOTE: these are integrated with the higher order weights
+    ! b_E(:,1); the embedded error estimate b_E(:,2) is stored but not used
+    ! (the adaptive time step, when on, comes from the stability limit).
     CASE ('ODE23')
       CALL ode23
     ! Order 4 methods

@@ -4,10 +4,9 @@ import tools
 import copy as cp
 import gyacomo_split as gs
 
-# Every loader below takes either a single output file (outputs_XX.h5,
-# output_style = 'single') or a split output directory (output_style =
-# 'split', default 'outputs/'; a file inside it works too). Split data come
-# back in the layout of the single file, see gyacomo_split.py.
+# Every loader below takes an output folder (default 'outputs/'; a file inside
+# it works too), whose data come back in the layout of the former single file
+# (see gyacomo_split.py), or an old single output file outputs_XX.h5.
 
 def load_h5path(filename, h5path):
     with h5py.File(filename, 'r') as file:
@@ -205,9 +204,12 @@ def read_namelist(nml_str):
     return all_namelists
 
 def read_data_std(filename):
-    # Parses the '|t = ...| Pxi = ...| ...|' progress lines of the standard
-    # output. Any '| key = value |' field is accepted (an adaptive run also
-    # prints '| dt = ...|'), so the keys are whatever the run printed.
+    # Parses the progress lines of the standard output,
+    #   |t =    1.25e+01 ( 12.5%)| Pxe =    3.02e-08    | Qxi = ... | Qxe = ... |
+    # (older runs: '|t = ...| Pxi = ...| ...|'). Any '| key = value |' field is
+    # accepted (an adaptive run also prints ' dt = ...|'), the value being the
+    # first number after '=', so the keys are whatever the run printed; the
+    # completion percentage goes to 'progress'.
     dict = {"t":[],"Pxi":[],"Pxe":[],"Qxi":[],"Qxe":[]}
     with open(filename, 'r') as file:
         for line in file:
@@ -219,10 +221,16 @@ def read_data_std(filename):
                 if len(b) != 2:
                     continue
                 key = b[0].strip()
+                words = b[1].split()
                 try:
-                    val = float(b[1])
-                except ValueError:
+                    val = float(words[0])
+                except (ValueError, IndexError):
                     continue
                 dict.setdefault(key, []).append(val)
+                if key == 't' and len(words) > 1 and words[-1].endswith('%)'):
+                    try:
+                        dict.setdefault('progress', []).append(float(words[-1].strip('(%)')))
+                    except ValueError:
+                        pass
 
     return dict

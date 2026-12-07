@@ -18,15 +18,23 @@ MODULE adaptive_dt
   ! where R is the stability polynomial built from the Butcher tableau. The
   ! result is tabulated once in omega_NL so that each step only interpolates.
   ! The step is then dt = cfl_frac * h_stab(omega_NL), with gentle growth,
-  ! immediate decrease, bounds and an exact landing on tmax.
+  ! immediate decrease, bounds and an exact landing on t_end.
+  !
+  ! It is on unless TIME_STEPPING gives a fixed dt > 0; cfl_frac and the
+  ! failure rule (Gkeyll's: a step below dt_failure_tol times the first step
+  ! fails, num_failures_max consecutive failures stop the run) are also read
+  ! from TIME_STEPPING. The optional ADAPTIVE_DT group only holds the expert
+  ! settings below.
   USE prec_const, ONLY: xp, imagu, mpi_xp_r, mpi_xp_c
   IMPLICIT NONE
   PRIVATE
 
-  !! Namelist ADAPTIVE_DT (optional group, position independent)
-  LOGICAL,  PUBLIC, PROTECTED :: use_adaptive_dt   = .FALSE.   ! master switch
+  !! From TIME_STEPPING (basic module)
+  LOGICAL,  PUBLIC, PROTECTED :: use_adaptive_dt   = .FALSE.   ! on unless a fixed dt is given
   REAL(xp), PUBLIC, PROTECTED :: cfl_frac          = 1.0_xp    ! fraction of the stability limit to run at
-  REAL(xp), PUBLIC, PROTECTED :: dt_min            = 1.0e-6_xp ! the run stops below this
+  REAL(xp), PUBLIC, PROTECTED :: dt_min            = 0._xp     ! failure threshold, dt_failure_tol x first dt
+  INTEGER,  PUBLIC, PROTECTED :: n_failures        = 0         ! consecutive failed steps
+  !! Namelist ADAPTIVE_DT (optional group, position independent): expert settings
   REAL(xp), PUBLIC, PROTECTED :: dt_max            = 1.0e+6_xp ! the step never exceeds this
   REAL(xp), PUBLIC, PROTECTED :: dt_growth         = 1.2_xp    ! largest growth factor per step
   REAL(xp), PUBLIC, PROTECTED :: dt_hyst           = 0.1_xp    ! no growth unless the target exceeds dt by this fraction
@@ -105,21 +113,23 @@ CONTAINS
   !                               Input / output
   !=============================================================================
   SUBROUTINE adaptive_dt_readinputs
-    ! Read the ADAPTIVE_DT namelist. The group is optional and may sit anywhere
-    ! in the file (REWIND + iostat, like LINEAR_GROWTH).
-    USE basic, ONLY: lu_in
+    ! The switch and cfl_frac come from TIME_STEPPING; read the optional
+    ! ADAPTIVE_DT namelist of expert settings (anywhere in the file, REWIND +
+    ! iostat, like LINEAR_GROWTH).
+    USE basic, ONLY: lu_in, dt_input, cfl_frac_in => cfl_frac
     IMPLICIT NONE
     INTEGER :: iost
-    NAMELIST /ADAPTIVE_DT/ use_adaptive_dt, cfl_frac, dt_min, dt_max, dt_growth, dt_hyst, &
+    NAMELIST /ADAPTIVE_DT/ dt_max, dt_growth, dt_hyst, &
                            estimate_dt_lin, dt_lin, dt_lin_safety, krylov_dim, krylov_mem_levels, &
                            n_omega_tab, dt_verbose
+    use_adaptive_dt = (dt_input .LE. 0._xp)
+    cfl_frac        = cfl_frac_in
     REWIND(lu_in)
     READ(lu_in, nml=ADAPTIVE_DT, iostat=iost)
     IF (iost .GT. 0) ERROR STOP '>> ERROR << could not parse the ADAPTIVE_DT namelist'
+    REWIND(lu_in)
     IF (.NOT. use_adaptive_dt) RETURN
-    IF (cfl_frac .LE. 0._xp)          ERROR STOP '>> ERROR << ADAPTIVE_DT: cfl_frac must be positive'
-    IF (dt_min .LE. 0._xp)            ERROR STOP '>> ERROR << ADAPTIVE_DT: dt_min must be positive'
-    IF (dt_max .LT. dt_min)           ERROR STOP '>> ERROR << ADAPTIVE_DT: need dt_max >= dt_min'
+    IF (dt_max .LE. 0._xp)            ERROR STOP '>> ERROR << ADAPTIVE_DT: dt_max must be positive'
     IF (dt_growth .LE. 1._xp)         ERROR STOP '>> ERROR << ADAPTIVE_DT: dt_growth must exceed 1'
     IF (dt_hyst .LT. 0._xp)           ERROR STOP '>> ERROR << ADAPTIVE_DT: dt_hyst must be >= 0'
     IF (krylov_dim .LT. 2 .OR. krylov_dim .GT. 128) &
@@ -213,7 +223,9 @@ CONTAINS
   SUBROUTINE adaptive_dt_init
     ! Called once after the initial state is set and before the first
     ! diagnostic: measures the limits and sets the first time step.
-    USE basic,            ONLY: speak, time, tmax, change_dt, dt
+    USE basic,            ONLY: speak, time, t_end, change_dt, dt, dt_failure_tol
+    USE cli,              ONLY: cli_restart_frame
+    USE restarts,         ONLY: cp_has_adt, cp_dt, cp_dt_min, cp_n_failures
     USE model,            ONLY: EM, PARNL, rho_star, PARNL_ELEC_ONLY
     USE grid,             ONLY: pmax, local_na, inv_deltaz
     USE species,          ONLY: sqrt_tau_o_sigma, q_o_sqrt_tau_sigma, q
@@ -229,7 +241,7 @@ CONTAINS
       ': stability interval S_real = ', S_real, ', S_imag = ', S_imag
     CALL speak(TRIM(str),0)
     IF (S_imag .LT. 1.0e-3_xp) ERROR STOP &
-      '>> ERROR << ADAPTIVE_DT needs a scheme with a stability interval on the imaginary axis (RK3, SSP_RK3, ODE23, RK4, DOPRI5)'
+      '>> ERROR << the adaptive time step needs a time_stepper with a stability interval on the imaginary axis (RK3, SSP_RK3, ODE23, RK4, DOPRI5): use one, or give a fixed dt in TIME_STEPPING'
     flutter_factor = 0._xp
     IF (EM) flutter_factor = MAXVAL(sqrt_tau_o_sigma)*hermite_ladder_radius(pmax)
     ! Parallel nonlinearity, largest over the species it applies to:
@@ -263,15 +275,31 @@ CONTAINS
       CALL speak(TRIM(str),0)
     ENDIF
     CALL build_h_table
-    CALL compute_omega_nl
-    dt_est = h_of_omega(omega_nl)
-    dt0 = next_dt(HUGE_H, cfl_frac*dt_est, time, tmax) ! HUGE: no growth limit on the first value
-    IF (cfl_frac*dt_est .LT. dt_min) ERROR STOP '>> ERROR << ADAPTIVE_DT: the initial stable time step is below dt_min'
-    CALL change_dt(dt0)
-    dt_used = dt0
-    WRITE(str,'(A,ES11.4,A,ES11.4,A,ES11.4,A)') '-initial dt = ', dt, '  (omega_nl = ', omega_nl, &
-      ', stability limit = ', dt_est, ')'
-    CALL speak(TRIM(str),0)
+    IF ((cli_restart_frame() .GE. -1) .AND. cp_has_adt) THEN
+      ! Restart: the controller goes on from its state at the checkpoint (the
+      ! step that produced the state, the failure threshold and count), and
+      ! takes the decision the uninterrupted run took after that step, so
+      ! that the restart takes the same steps
+      dt_min     = cp_dt_min
+      n_failures = cp_n_failures
+      CALL change_dt(cp_dt)
+      CALL control_step(.FALSE.)
+      WRITE(str,'(A,ES11.4,A,ES11.4,A,ES11.4,A)') '-dt from the checkpoint controller = ', dt, &
+        '  (omega_nl = ', omega_nl, ', stability limit = ', dt_est, ')'
+      CALL speak(TRIM(str),0)
+    ELSE
+      CALL compute_omega_nl
+      dt_est = h_of_omega(omega_nl)
+      IF (.NOT. (cfl_frac*dt_est .GT. 0._xp)) ERROR STOP '>> ERROR << ADAPTIVE_DT: no positive stable time step'
+      dt0 = next_dt(HUGE_H, cfl_frac*dt_est, time, t_end) ! HUGE: no growth limit on the first value
+      ! Gkeyll's failure rule: a step below dt_failure_tol times the first one fails
+      dt_min = dt_failure_tol*dt0
+      CALL change_dt(dt0)
+      dt_used = dt0
+      WRITE(str,'(A,ES11.4,A,ES11.4,A,ES11.4,A)') '-initial dt = ', dt, '  (omega_nl = ', omega_nl, &
+        ', stability limit = ', dt_est, ')'
+      CALL speak(TRIM(str),0)
+    ENDIF
     CALL speak('] adaptive time step ready',1)
   END SUBROUTINE adaptive_dt_init
 
@@ -279,14 +307,23 @@ CONTAINS
     ! Called at the end of every iteration of the main loop (after the
     ! diagnostics, so that the outputs carry the dt that produced the state).
     ! Measures the CFL of the new state and sets dt for the next step.
-    USE basic,    ONLY: dt, time, tmax, change_dt, speak
+    IF (.NOT. use_adaptive_dt) RETURN
+    CALL control_step(.TRUE.)
+  END SUBROUTINE adaptive_dt_update
+
+  !> The controller after a step: the limit of the new state, the step for the
+  !! next one (from the current dt) and the failure rule. stats: count the
+  !! CFL excess of the step just taken (not on a restart, where that step was
+  !! taken, and counted, by the run that wrote the checkpoint).
+  SUBROUTINE control_step(stats)
+    USE basic,    ONLY: dt, time, t_end, change_dt, speak, num_failures_max
     USE parallel, ONLY: my_id
     USE mpi
     IMPLICIT NONE
+    LOGICAL, INTENT(IN) :: stats
     REAL(xp) :: dt_target, dt_new
     INTEGER  :: ierr
     CHARACTER(len=256) :: str
-    IF (.NOT. use_adaptive_dt) RETURN
     dt_used = dt
     CALL compute_omega_nl
     dt_est = h_of_omega(omega_nl)
@@ -295,7 +332,7 @@ CONTAINS
     ! percent are inherent and harmless (the amplification just past the
     ! boundary is marginal); they are counted, while the warning is kept for
     ! exceedances that suggest a cfl_frac above what the run tolerates.
-    IF (dt_used .GT. dt_est*(1._xp + 0.01_xp)) THEN
+    IF (stats .AND. (dt_used .GT. dt_est*(1._xp + 0.01_xp))) THEN
       n_cfl_violations = n_cfl_violations + 1
       max_cfl_excess   = MAX(max_cfl_excess, dt_used/dt_est - 1._xp)
       IF (dt_used .GT. dt_est*1.1_xp) THEN
@@ -309,15 +346,22 @@ CONTAINS
       ENDIF
     ENDIF
     dt_target = cfl_frac*dt_est
-    dt_new    = next_dt(dt, dt_target, time, tmax)
+    dt_new    = next_dt(dt, dt_target, time, t_end)
     ! every rank computed the same value from reduced data; make it bitwise so
     CALL MPI_BCAST(dt_new, 1, mpi_xp_r, 0, MPI_COMM_WORLD, ierr)
+    ! Gkeyll's failure rule: num_failures_max consecutive steps below
+    ! dt_failure_tol times the first step stop the run
     IF (dt_target .LT. dt_min) THEN
-      adt_stop = .TRUE. ! tesend ends the run cleanly on this flag
-      WRITE(str,'(A,ES10.3,A,ES10.3,A)') 'ADAPTIVE_DT: stable time step ', dt_target, &
-        ' fell below dt_min = ', dt_min, ' -> stopping'
-      CALL speak(TRIM(str),-99)
-      RETURN
+      n_failures = n_failures + 1
+      IF (n_failures .GE. num_failures_max) THEN
+        adt_stop = .TRUE. ! tesend ends the run cleanly on this flag
+        WRITE(str,'(A,I0,A,ES10.3,A,ES10.3,A)') 'ADAPTIVE_DT: ', n_failures, &
+          ' consecutive steps below dt_failure_tol x first dt (', dt_target, ' < ', dt_min, ') -> stopping'
+        CALL speak(TRIM(str),-99)
+        RETURN
+      ENDIF
+    ELSE
+      n_failures = 0
     ENDIF
     IF (dt_new .NE. dt) THEN
       n_dt_changes = n_dt_changes + 1
@@ -328,11 +372,11 @@ CONTAINS
       ENDIF
       CALL change_dt(dt_new)
     ENDIF
-  END SUBROUTINE adaptive_dt_update
+  END SUBROUTINE control_step
 
   !> The step size controller: immediate decrease, growth limited to dt_growth
   !! per step and only once the target exceeds the current dt by dt_hyst,
-  !! bounds, and an exact landing on tmax.
+  !! bounds, and an exact landing on t_end.
   PURE FUNCTION next_dt(dt_now, dt_target, time_now, tmax_) RESULT(dt_new)
     IMPLICIT NONE
     REAL(xp), INTENT(IN) :: dt_now, dt_target, time_now, tmax_
@@ -343,10 +387,10 @@ CONTAINS
     ELSE IF (dt_target .GT. (1._xp + dt_hyst)*dt_now) THEN
       dt_new = MIN(dt_target, dt_growth*dt_now)
     ENDIF
-    dt_new = MIN(MAX(dt_new, dt_min), dt_max)
+    dt_new = MIN(dt_new, dt_max)
     remaining = tmax_ - time_now
     IF ((remaining .GT. 0._xp) .AND. (dt_new .GT. remaining)) &
-      dt_new = remaining*(1._xp + 4._xp*EPSILON(1._xp)) ! lands at or just past tmax
+      dt_new = remaining*(1._xp + 4._xp*EPSILON(1._xp)) ! lands at or just past t_end
   END FUNCTION next_dt
 
   !=============================================================================

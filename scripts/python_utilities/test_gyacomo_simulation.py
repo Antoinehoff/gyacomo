@@ -22,7 +22,7 @@ def test_initialization():
         assert sim.run_dir == Path(tmpdir)
         assert sim.jobnum == 0
         assert isinstance(sim.params, dict)
-        assert 'BASIC' in sim.params
+        assert 'TIME_STEPPING' in sim.params
         assert 'GRID' in sim.params
         assert 'GEOMETRY' in sim.params
         
@@ -36,12 +36,12 @@ def test_parameter_modification():
         sim = GyacomoSimulation(run_dir=tmpdir)
         
         # Modify various parameters
-        sim.params['BASIC']['tmax'] = 15.0
+        sim.params['TIME_STEPPING']['t_end'] = 15.0
         sim.params['GRID']['Nx'] = 8
         sim.params['GEOMETRY']['delta'] = 0.5
         sim.params['SPECIES'][0]['k_T_'] = 7.0
         
-        assert sim.params['BASIC']['tmax'] == 15.0
+        assert sim.params['TIME_STEPPING']['t_end'] == 15.0
         assert sim.params['GRID']['Nx'] == 8
         assert sim.params['GEOMETRY']['delta'] == 0.5
         assert sim.params['SPECIES'][0]['k_T_'] == 7.0
@@ -56,7 +56,7 @@ def test_params_io():
         sim = GyacomoSimulation(run_dir=tmpdir)
         
         # Modify some parameters
-        sim.params['BASIC']['tmax'] = 20.0
+        sim.params['TIME_STEPPING']['t_end'] = 20.0
         sim.params['GEOMETRY']['q0'] = 3.0
         
         # Write to file
@@ -68,7 +68,7 @@ def test_params_io():
         sim2 = GyacomoSimulation(run_dir=tmpdir, jobnum=0)
         
         # Verify loaded correctly
-        assert sim2.params['BASIC']['tmax'] == 20.0
+        assert sim2.params['TIME_STEPPING']['t_end'] == 20.0
         assert sim2.params['GEOMETRY']['q0'] == 3.0
         
         print("  ✓ Parameter file I/O successful")

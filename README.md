@@ -66,7 +66,7 @@ Gyacomo solves the gyrokinetic Boltzmann equation projected onto a Hermite-Lague
 
 - Handle **kinetic or adiabatic electrons and ions**
 
-- Include **electromagnetic fluctuations**: the parallel vector potential A∥ (Ampère's law, `beta > 0`) and, with `BPAR = .t.` in the `&MODEL` namelist, the parallel magnetic fluctuation δB∥ solved from perpendicular pressure balance together with Poisson. The output field `dBpar` is normalized to the local field, `dBpar = (δB∥/B0(z)) (L_ref/ρ_s)`. δB∥ needs kinetic electrons, `jmax >= 1`, and a standard kernel model (`KN_MODEL = 'std'`, `'taylor'` or `'pade'`); keep `MHD_PD` on with it (the pressure gradient part of the curvature drift and δB∥ partly cancel: both or neither). Linear KBM and MTM demonstrations are in `testcases/linear_KBM_CBC` and `testcases/linear_MTM`.
+- Include **electromagnetic fluctuations**: the parallel vector potential A∥ (Ampère's law, `beta > 0`) and, with `BPAR = .t.` in the `&MODEL` namelist, the parallel magnetic fluctuation δB∥ solved from perpendicular pressure balance together with Poisson. The output field `dbpar` (files `<sim>-dbpar_<frame>.h5`) is normalized to the local field, `dbpar = (δB∥/B0(z)) (L_ref/ρ_s)`. δB∥ needs kinetic electrons, `jmax >= 1`, and a standard kernel model (`KN_MODEL = 'std'`, `'taylor'` or `'pade'`); keep `MHD_PD` on with it (the pressure gradient part of the curvature drift and δB∥ partly cancel: both or neither). Linear KBM and MTM demonstrations are in `testcases/linear_KBM_CBC` and `testcases/linear_MTM`.
 
 - Include the **parallel nonlinearity** (`PARNL = 'phi'` or `'full'` and `rho_star = rho_s/L_ref` in the `&MODEL` namelist, nonlinear runs with `Nz > 4` and `SG = .f.`): the parallel force `-(q/m) b.grad<phi - v_par A_par> dg/dv_par` and, with `'full'`, the nonlinear streaming `-(q/m) <A_par> b.grad g` that conserves phase space with its A∥ part. These terms are one order higher in ρ* than the E×B bracket, hence the explicit `rho_star`; `'phi'` keeps the electrostatic part only, and `PARNL_ELEC_ONLY = .t.` applies them to the negatively charged species only (the electron parallel nonlinearity of Chen & Parker, Phys. Plasmas 32, 124501, 2025). Only the `b.grad` part of `b*` is kept and δB∥ does not enter. The 0D outputs `parnl_W` and `parnl_dWdt` give, per species, `sum |N|^2` and its rate of change by these terms. Equations in the header of the section in `src/nonlinear_mod.f90`, tests in `unit/test_parnl.f90`, cases in `testcases/chen2025_KBM_EPN`.
 
@@ -139,29 +139,23 @@ conservation, self-adjointness and the Lorentz limit.
 
 ### Adaptive time step
 
-The time step can follow the stability limit of the explicit scheme instead
-of being fixed. Add the optional group (anywhere in the input file)
-
-```fortran
-&ADAPTIVE_DT
-  use_adaptive_dt = .true.
-  cfl_frac        = 1.0   ! fraction of the measured stability limit to run at
-/
-```
-
-At startup the code measures the extreme eigenvalues of its linear operator
-(matrix-free Arnoldi on the RHS, one Krylov space per `(kx,ky)` block) and
-tests them against the stability polynomial of the Runge-Kutta tableau in
-use; after every step it measures the ExB CFL frequency from the real-space
-gradients of the potentials. The step is `cfl_frac` times the largest stable
-one for the combination, with gentle growth, immediate decrease and an exact
-landing on `tmax`. `dt` in `&BASIC` is then only the starting value. Outputs
-are triggered when a multiple of `dtsave_*` is crossed, and `dt`, `dt_est`,
-`omega_nl` are written to `/data/var0d/`; the linear limit per mode and the
-limiting eigenvalue go to `/data/input/adaptive_dt`. Other knobs (`dt_min`,
-`dt_max`, `dt_growth`, `dt_hyst`, `dt_lin_safety`, `krylov_dim`, ...) are
-listed in `src/adaptive_dt_mod.f90`; `testcases/adaptive_dt_validation`
-checks the feature end to end.
+The time step follows the stability limit of the explicit scheme unless a
+fixed `dt` is given in `&TIME_STEPPING`. At startup the code measures the
+extreme eigenvalues of its linear operator (matrix-free Arnoldi on the RHS,
+one Krylov space per `(kx,ky)` block) and tests them against the stability
+polynomial of the Runge-Kutta tableau in use; after every step it measures
+the ExB CFL frequency from the real-space gradients of the potentials. The
+step is `cfl_frac` times the largest stable one for the combination, with
+gentle growth, immediate decrease and an exact landing on `t_end`. As in
+Gkeyll, a step below `dt_failure_tol` times the first one fails, and
+`num_failures_max` consecutive failures stop the run. `dt`, `dt_est` and
+`omega_nl` are written as time series; the linear limit per mode and the
+limiting eigenvalue go to `/data/input/adaptive_dt` of the header. Expert
+settings (`dt_max`, `dt_growth`, `dt_hyst`, `dt_lin_safety`, `krylov_dim`,
+...) go in an optional `&ADAPTIVE_DT` group and are listed in
+`src/adaptive_dt_mod.f90`. The adaptive step needs a scheme stable on the
+imaginary axis (RK3, SSP_RK3, ODE23, RK4, DOPRI5): EE and RK2 need a fixed
+`dt`.
 
 ### Landau-fluid closure
 
@@ -209,7 +203,66 @@ term closures (`lf_q* = 1`) are the robust choice below `(P,J) = (4,2)`, and
 kinetic electrons at finite beta need `(P,J) >= (8,4)` with either closure
 (the closure removes the spurious collisionless electron mode of the truncation).
 
-### Command line, output files and restarts
+### Input file, command line, output files and restarts
+
+The input file starts with the time stepping, in the style of Gkeyll's GK app:
+
+```fortran
+&TIME_STEPPING
+  t_end              = 100.   ! final time [R/c_s] (required)
+  num_frames         = 100    ! frames over t_end
+  write_3d_frequency = 1.     ! 3d frames per frame
+  write_2d_frequency = 1.     ! outboard midplane (2d) frames per frame
+  write_5d_frequency = 0.1    ! phase-space states (restart checkpoints) per frame
+  int_diag_calc_num  = 1000   ! time-series samples over t_end (default 100 per frame)
+  print_frequency    = 1.     ! terminal progress lines per frame
+  time_stepper       = 'RK4'
+  cfl_frac           = 1.0    ! fraction of the stability limit (adaptive step)
+  ! dt               = 0.01   ! fixed step; not given: adaptive
+  dt_failure_tol     = 1.e-4  ! a step below this fraction of the first one fails
+  num_failures_max   = 20     ! consecutive failures before the run stops
+  max_runtime        = 72000  ! [s]
+/
+```
+
+Outputs are evenly spaced in time: the 3d frames every
+`t_end/(num_frames*write_3d_frequency)`, and so on; a frequency (or count) of
+0 turns that output off. They land at the first step past each multiple, so
+they stay on the same time grid across restarts and whatever the time step
+does. Every quantity the run has is written (fluxes, phi, psi with EM, dBpar
+with BPAR, the gk moments of each species, Napj, the phase-space state); the
+last state is always saved. `&DIAGNOSTICS` only says where: `output_dir`, `sim_name`,
+`flush_every`, `flush_seconds`, `write_doubleprecision`, `VERBOSE_LVL`. Old
+decks (`&BASIC`, `nrun`, `tmax`, `dtsave_*`, `write_*`, `&TIME_INTEGRATION`)
+are rewritten by `scripts/python_utilities/convert_input.py` (which also
+renames the species `ions`/`electrons` to `ion`/`elc`).
+
+Each `&SPECIES` chooses its configuration-space moments with `diag_moments_`,
+Gkeyll's gk moments by their Gkeyll names:
+
+```fortran
+&SPECIES
+  name_ = 'ion'               ! Gkeyll's names: ion, elc (also in the file names)
+  ...
+  diag_moments_ = 'M0','M1','M2par','M2perp','BiMaxwellianMoments'
+/
+```
+
+The default is `M0, M1, M2par, M2perp, M2, M3par, M3perp, M3`; the sets
+`M0M1M2`, `M0M1M2M3`, `M0M1M2parM2perp`, `M0M1M2parM2perpM3parM3perp`,
+`MaxwellianMoments` (n, u_par, T/m), `BiMaxwellianMoments` (n, u_par, Tpar/m,
+Tperp/m) and `HamiltonianMoments` (M0, m M1, H) can be asked for too. They are
+the moments of the gyrocenter distribution, as in Gkeyll (no gyroaverage):
+`M0 = N^00`, `M1 = v N^10`, `M2par = v^2 (sqrt2 N^20 + N^00)`,
+`M2perp = int 2 mu B/m f = 2 v^2 (N^00 - N^01)`,
+`M3par = v^3 (sqrt6 N^30 + 3 N^10)`, `M3perp = int v_par 2 mu B/m f = 2 v^3 (N^10 - N^11)`
+with `v = v_th/c_s = sqrt(tau)/sigma`, and with EM the moments are those of
+f (the `N^1j` of g corrected by `-q/(sqrt(tau) sigma) K_j psi`). They are
+Fourier coefficients of the delta-f fluctuation, so the Maxwellian, bi-Maxwellian
+and Hamiltonian moments are linearized about the background Maxwellian
+(`Tpar/m = M2par - v^2 M0`, ..., `H = m M2/2 + q n_0 phi`; the quadratic
+`q phi delta n` is left out). Details in `compute_gk_moments`
+(`src/processing_mod.f90`) and `build_moment` (`src/diagnostics_mod.f90`).
 
 The executable takes options only, in any order:
 
@@ -219,41 +272,55 @@ gyacomo [-i FILE] [-r N|last] [--dp N] [--dy N] [--dz N] [-h] [--version]
 
 `-i` is the input file (default `params.in`, else `fort.90`), `--dp/--dy/--dz` the
 number of MPI processes along p, ky and z (not given: 1 along p and z, the rest
-along ky), `-r` the moments frame to restart from (see below).
+along ky), `-r` the frame to restart from (see below).
 
-By default (`output_style = 'split'` in `&DIAGNOSTICS`) the output is a folder
-of small HDF5 files, Gkeyll-style, written by rank 0 and closed as soon as
-written, so that a run can be inspected while it goes:
+The output is a folder of small HDF5 files, Gkeyll-style, written by rank 0
+and closed as soon as written, so that a run can be inspected while it goes:
 
 | File in `output_dir` (default `outputs/`) | Content |
 |---|---|
 | `<sim>-header_<jobnum>.h5` | input parameters, grids, metric (one per restart) |
-| `<sim>-<series>.h5` | a time series: `gflux_x`, `pflux_x`, `hflux_x`, `parnl_W`, `parnl_dWdt`, `dt`, `dt_est`, `omega_nl`, `lin_gamma`, `lin_omega`, `lin_lnscale`, `profiler` |
-| `<sim>-<quantity>_<frame>.h5` | one quantity of one 3d frame: `phi`, `psi`, `dBpar`, `Na00`, `Napjz`, `dens`, `upar`, `uper`, `Tpar`, `Tper`, `temp` |
-| `<sim>-obmp_<quantity>_<frame>.h5` | the same at the outboard midplane (2d frames) |
-| `<sim>-moments_<frame>.h5` | the full moments, also the restart checkpoint |
+| `<sim>-geometry.h5` | z-dependent geometry and the field-line map (for postgkyl's map_to_torus) |
+| `<sim>-<sp>_<frame>.h5` | the phase-space state of species `<sp>` (its moments N^pj on kx, ky, z, p, j), also the restart checkpoint, like Gkeyll's distribution-function files |
+| `<sim>-<sp>_<Mom>_<frame>.h5` | a gk moment of species `<sp>` (3d frame): `M0`, `M1`, ..., `BiMaxwellianMoments`, ... (`diag_moments_`) |
+| `<sim>-<sp>_Napjz_<frame>.h5` | the moment spectrum: sum over kx, ky of the squared modulus of N^pj, at each z |
+| `<sim>-field_<frame>.h5`, `apar`, `dbpar` | phi, A_par = psi (EM) and delta B_par (BPAR) |
+| `<sim>-obmp_field_<frame>.h5`, `<sim>-<sp>_obmp_<Mom>_<frame>.h5`, ... | the same at the outboard midplane z = 0 (2d frames) |
+| `<sim>-<sp>_<series>.h5` | a time series of species `<sp>`: `gflux_x`, `pflux_x`, `hflux_x`, `parnl_W`, `parnl_dWdt` |
+| `<sim>-<series>.h5` | the other time series: `dt`, `dt_est`, `omega_nl`, `lin_gamma`, `lin_omega`, `lin_lnscale`, `profiler` |
 
-`<sim>` is `sim_name` (default `gyacomo`). The frames and series use the
+`<sim>` is `sim_name` (default `gyacomo`), `<sp>` the species `name_`. The frames and series use the
 legacy Gkeyll HDF5 layout (`/StructGridField`, `/StructGrid`, `/timeData`;
 `/DataStruct/timeMesh`, `/DataStruct/data`), so postgkyl reads them as they
-are, e.g. `pgkyl outputs/gyacomo-hflux_x.h5 plot` or
-`pgkyl "outputs/gyacomo-phi_*.h5" collect ...`: complex fields are stored as
-re/im components (per species), kx in increasing order, and the exact grids
-are in `/grid/`. Every file also carries the run metadata as root attributes
+are, e.g. `pgkyl outputs/gyacomo-ion_hflux_x.h5 plot` or
+`pgkyl "outputs/gyacomo-ion_M0_*.h5" collect ...`: complex fields are stored as
+re/im components (of each component of a moment set), kx in increasing order, and the exact grids
+are in `/grid/`. Every file describes itself in its root attributes:
+`description` (what the quantity is), `units` (its units or normalisation),
+`contents` (the datasets of the file and their layout), plus the run metadata
 (`time`, `frame`, `changeset`, `builddate`, `jobnum`, `cstep`, the main input
-parameters, ...). The time series are buffered and appended every
-`flush_every` 0d samples (default 100), every `flush_seconds` of wall time
+parameters, ...); the datasets carry their own `description`, `units` and
+`components`. The time series are buffered and appended every
+`flush_every` samples (default 100), every `flush_seconds` of wall time
 (default 60) and at every frame. `scripts/python_utilities/gyacomo_split.py`
-reads the folder back in the layout of the former single file, and
-`load_data.py` takes either. `output_style = 'single'` writes the former
-single `outputs_XX.h5` instead.
+reads the folder back in the layout of the former single file (species
+stacked, old names such as `phi` and `Na00` translated);
+`load_data.py` takes the folder, or an old `outputs_XX.h5`.
+`python/postgyac` adds the `pgyac` command: postgkyl's `pgkyl` with the
+metadata of these files shown by `info` and a few GYACOMO verbs (`ifft` to
+configuration space, `part`, `torus`); see `python/postgyac/README.md`.
 
-A run is restarted, as in Gkeyll, from one of its moments frames:
-`gyacomo -i params.in -r 7` (or `-r last`). It continues the same timeline:
+A run is restarted, as in Gkeyll, from one of its phase-space frames:
+`gyacomo -i params.in -r 7` (or `-r last`) reads `<sim>-<sp>_7.h5` of every
+species. It continues the same timeline:
 the series go on in the same files, the frame numbers continue, and the
 frames written after the restart frame by an earlier run are moved into
-`outputs/superseded_<jobnum>/`. The `job2load` input still restarts from a
-single `outputs_XX.h5` (both styles).
+`outputs/superseded_<jobnum>/`. A run started without `-r` in a folder that
+holds an output moves that output aside the same way. The checkpoints are
+always written in full precision, with the state of the adaptive step
+controller (the step that produced the state, the failure threshold and
+count), so a restart reproduces the uninterrupted run bit for bit, with a
+fixed or an adaptive step.
 
 ### Unit tests
 

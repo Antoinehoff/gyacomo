@@ -45,8 +45,8 @@ def main():
             print(f"  - {namelist} ({n_params} parameters)")
     
     print("\nSample parameters:")
-    print(f"  Time step:        {sim.params['BASIC']['dt']}")
-    print(f"  Max time:         {sim.params['BASIC']['tmax']}")
+    print(f"  Time step:        {sim.params['TIME_STEPPING'].get('dt', 'adaptive')}")
+    print(f"  Final time:       {sim.params['TIME_STEPPING']['t_end']}")
     print(f"  Safety factor:    {sim.params['GEOMETRY']['q0']}")
     print(f"  Triangularity:    {sim.params['GEOMETRY']['delta']}")
     print(f"  Grid (Nx,Ny,Nz):  {sim.params['GRID']['Nx']}, {sim.params['GRID']['Ny']}, {sim.params['GRID']['Nz']}")
@@ -65,9 +65,9 @@ def main():
     print("\nModifying simulation parameters...")
     
     # Basic parameters
-    sim.params['BASIC']['tmax'] = 15.0
-    sim.params['BASIC']['dt'] = 0.0005
-    print(f"  ✓ Set tmax = {sim.params['BASIC']['tmax']}")
+    sim.params['TIME_STEPPING']['t_end'] = 15.0
+    sim.params['TIME_STEPPING']['dt'] = 0.0005
+    print(f"  ✓ Set t_end = {sim.params['TIME_STEPPING']['t_end']}")
     
     # Grid resolution
     sim.params['GRID']['Nx'] = 4
@@ -125,7 +125,7 @@ def main():
     
     Nx_procs = sim.params['GRID']['Nx']
     Ny_procs = 8 // Nx_procs
-    print(f"  mpirun -np 8 {sim.executable} {Nx_procs} {Ny_procs} 1 < params.in")
+    print(f"  mpirun -np 8 {sim.executable} --dp {Nx_procs} --dy {Ny_procs} -i params.in")
     
     print("\nFor this tutorial, we'll skip the actual execution.")
     print("See example_setup_run.py for a complete setup-and-run workflow.")

@@ -243,10 +243,6 @@ CONTAINS
   !! the entries this test depends on are set; the rest keep their defaults.
   SUBROUTINE write_input_deck
     OPEN(UNIT=lu_in, STATUS='SCRATCH', ACTION='READWRITE', FORM='FORMATTED')
-    WRITE(lu_in,'(A)')      '&BASIC'
-    WRITE(lu_in,'(A)')      '  dt   = 0.1'
-    WRITE(lu_in,'(A)')      '  tmax = 1000'
-    WRITE(lu_in,'(A)')      '/'
     WRITE(lu_in,'(A)')      '&GRID'
     WRITE(lu_in,'(A,I0)')   '  pmax = ', T_PMAX
     WRITE(lu_in,'(A,I0)')   '  jmax = ', T_JMAX
@@ -277,7 +273,7 @@ CONTAINS
     WRITE(lu_in,'(A)')      '  nmax = -1'
     WRITE(lu_in,'(A)')      '/'
     WRITE(lu_in,'(A)')      '&SPECIES'
-    WRITE(lu_in,'(A)')      "  name_  = 'ions'"
+    WRITE(lu_in,'(A)')      "  name_  = 'ion'"
     WRITE(lu_in,'(A)')      '  tau_   = 1.0'
     WRITE(lu_in,'(A)')      '  sigma_ = 1.0'
     WRITE(lu_in,'(A)')      '  q_     = 1.0'
@@ -291,8 +287,10 @@ CONTAINS
     WRITE(lu_in,'(A)')      '&INITIAL'
     WRITE(lu_in,'(A)')      "  INIT_OPT = 'phi'"
     WRITE(lu_in,'(A)')      '/'
-    WRITE(lu_in,'(A)')      '&TIME_INTEGRATION'
-    WRITE(lu_in,'(A)')      "  numerical_scheme = 'RK4'"
+    WRITE(lu_in,'(A)')      '&TIME_STEPPING'
+    WRITE(lu_in,'(A)')      '  t_end        = 1000'
+    WRITE(lu_in,'(A)')      '  dt           = 0.1'
+    WRITE(lu_in,'(A)')      "  time_stepper = 'RK4'"
     WRITE(lu_in,'(A)')      '/'
     ! The group under test. A tight tolerance is fine because the driven field
     ! is a pure exponential: successive measurements agree to round off.

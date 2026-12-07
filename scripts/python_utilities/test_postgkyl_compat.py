@@ -43,7 +43,7 @@ def main(path):
     quantities = sorted({re.sub(r'_\d+\.h5$', '', os.path.basename(p))[len(run.sim) + 1:]
                          for p in glob.glob(os.path.join(run.dir, f'{run.sim}-*_[0-9]*.h5'))})
     for q in quantities:
-        if q in ('header', 'moments'):
+        if q == 'header':
             continue
         n = run.frames(q)[-1]
         t, w = run.frame(q, n, raw=True)

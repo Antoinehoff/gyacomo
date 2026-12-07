@@ -73,18 +73,9 @@ class GyacomoSimulation:
     
     @property
     def output_file(self):
-        """The output: the split output directory (output_style = 'split', the
-        default; output_dir in &DIAGNOSTICS, 'outputs' if not set) when it
-        exists, else the single outputs_XX.h5 of this job number."""
+        """The output directory (output_dir in &DIAGNOSTICS, 'outputs' if not set)."""
         diag = self.params.get('DIAGNOSTICS', {}) if hasattr(self, 'params') else {}
-        style = str(diag.get('output_style', 'split')).strip('\'"')
-        outdir = self.run_dir / str(diag.get('output_dir', 'outputs')).strip('\'"')
-        single = self.run_dir / f"outputs_{self.jobnum:02d}.h5"
-        if style == 'split' and outdir.exists():
-            return outdir
-        if single.exists() or style == 'single':
-            return single
-        return outdir
+        return self.run_dir / str(diag.get('output_dir', 'outputs')).strip('\'"')
 
     def _find_executable(self):
         """Auto-detect gyacomo executable in bin/ directory."""
@@ -105,12 +96,16 @@ class GyacomoSimulation:
     def _init_params_structure(self):
         """Initialize default parameter dictionary structure."""
         params = {
-            'BASIC': {
-                'nrun': 99999999,
-                'dt': 0.002,
-                'tmax': 5.0,
-                'maxruntime': 72000,
-                'job2load': -1
+            'TIME_STEPPING': {
+                't_end': 5.0,
+                'num_frames': 100,
+                'write_2d_frequency': 0.0,
+                'write_3d_frequency': 1.0,
+                'write_5d_frequency': 0.025,
+                'int_diag_calc_num': 100,
+                'print_frequency': 1.0,
+                'time_stepper': 'RK4',
+                'max_runtime': 72000
             },
             'GRID': {
                 'pmax': 4,
@@ -140,12 +135,7 @@ class GyacomoSimulation:
                 'PB_PHASE': False
             },
             'DIAGNOSTICS': {
-                'write_doubleprecision': True,
-                'dtsave_0d': 0.05,
-                'dtsave_1d': -1,
-                'dtsave_2d': -1,
-                'dtsave_3d': 0.05,
-                'dtsave_5d': 2.0
+                'write_doubleprecision': True
             },
             'MODEL': {
                 'LINEARITY': 'linear',
@@ -169,7 +159,7 @@ class GyacomoSimulation:
             },
             'SPECIES': [
                 {
-                    'name_': 'ions',
+                    'name_': 'ion',
                     'tau_': 1.0,
                     'sigma_': 1.0,
                     'q_': 1.0,
@@ -177,7 +167,7 @@ class GyacomoSimulation:
                     'k_T_': 20.0
                 },
                 {
-                    'name_': 'electrons',
+                    'name_': 'elc',
                     'tau_': 1.0,
                     'sigma_': 0.023338,
                     'q_': -1.0,
@@ -191,9 +181,6 @@ class GyacomoSimulation:
             },
             'INITIAL': {
                 'INIT_OPT': 'blob'
-            },
-            'TIME_INTEGRATION': {
-                'numerical_scheme': 'RK4'
             },
             'UNITS': {
                 'n_ref': 5.0,
@@ -335,9 +322,9 @@ class GyacomoSimulation:
         
         with open(filename, 'w') as f:
             # Write each namelist
-            for namelist in ['BASIC', 'GRID', 'GEOMETRY', 'DIAGNOSTICS', 
-                            'MODEL', 'CLOSURE', 'SPECIES', 'COLLISION', 
-                            'INITIAL', 'TIME_INTEGRATION', 'UNITS',
+            for namelist in ['TIME_STEPPING', 'GRID', 'GEOMETRY', 'DIAGNOSTICS',
+                            'MODEL', 'CLOSURE', 'SPECIES', 'COLLISION',
+                            'INITIAL', 'UNITS',
                             'LINEAR_GROWTH', 'ADAPTIVE_DT']:
                 
                 if namelist not in self.params:
@@ -372,17 +359,22 @@ class GyacomoSimulation:
     def _get_param_comment(self, namelist, key):
         """Get descriptive comment for parameter."""
         comments = {
-            'BASIC': {
-                'nrun': 'number of time steps to perform',
-                'dt': 'time step (initial value only when ADAPTIVE_DT is on)',
-                'tmax': 'maximal time [c_s/R]',
-                'maxruntime': 'maximal wallclock runtime [sec]',
-                'job2load': 'index of previous run to restart (-1:new)'
+            'TIME_STEPPING': {
+                't_end': 'final time [R/c_s]',
+                'num_frames': 'number of frames over t_end',
+                'write_2d_frequency': 'outboard midplane frames per frame (0: none)',
+                'write_3d_frequency': '3d frames per frame',
+                'write_5d_frequency': 'moments (restart checkpoints) per frame',
+                'int_diag_calc_num': 'time-series samples over t_end',
+                'print_frequency': 'terminal progress lines per frame',
+                'time_stepper': 'explicit Runge-Kutta scheme',
+                'cfl_frac': 'fraction of the stability limit (adaptive dt)',
+                'dt': 'fixed time step (not given: adaptive)',
+                'dt_failure_tol': 'a step below this fraction of the first dt fails',
+                'num_failures_max': 'consecutive failures before the run stops',
+                'max_runtime': 'maximal runtime [sec]'
             },
             'ADAPTIVE_DT': {
-                'use_adaptive_dt': 'adapt dt to the stability limit of the scheme',
-                'cfl_frac': 'fraction of the measured stability limit to run at',
-                'dt_min': 'the run stops when the stable dt falls below this',
                 'dt_max': 'upper bound on dt',
                 'dt_growth': 'largest growth factor of dt per step',
                 'dt_hyst': 'dt only grows when the target exceeds it by this fraction',
@@ -444,7 +436,7 @@ class GyacomoSimulation:
         verbose : bool, optional
             Print output to console (default: True)
         restart : int or 'last', optional
-            Restart from this moments frame of the split output (gyacomo -r).
+            Restart from this frame of the output (gyacomo -r): the phase-space files <sim>-<species>_<frame>.h5.
 
         Returns
         -------
@@ -522,7 +514,7 @@ class GyacomoSimulation:
                 # Load time data
                 t0d, _ = loader.load_data_0D(str(self.output_file), 'time')
                 status['current_time'] = float(t0d[-1])
-                status['max_time'] = self.params['BASIC']['tmax']
+                status['max_time'] = self.params['TIME_STEPPING']['t_end']
                 status['progress'] = status['current_time'] / status['max_time'] * 100
             except:
                 pass
@@ -582,7 +574,7 @@ class GyacomoSimulation:
         Parameters
         ----------
         varname : str
-            Field name ('phi', 'Na00', 'dens', 'upar', etc.)
+            Field name ('phi' (file field), 'M0', 'M1', 'M2par', ..., one species: 'ion_M0')
         time : float, optional
             Requested time (finds closest frame)
             If None, loads last frame
@@ -713,7 +705,7 @@ class GyacomoSimulation:
         ax : matplotlib axes, optional
             Axes for plotting (creates new if None)
         species_labels : list of str, optional
-            Labels for species (default: ['ions', 'electrons'])
+            Labels for species (default: ['ion', 'elc'])
             
         Returns
         -------
@@ -731,7 +723,7 @@ class GyacomoSimulation:
         t0d, pflux_x = self.load_time_trace('pflux_x')
         
         if species_labels is None:
-            species_labels = ['ions', 'electrons']
+            species_labels = ['ion', 'elc']
         
         # Plot heat flux
         nt0d = t0d.size
@@ -773,7 +765,7 @@ class GyacomoSimulation:
         Parameters
         ----------
         field_name : str
-            Field to plot ('phi', 'Na00', 'dens', etc.)
+            Field to plot ('phi', 'M0', 'M1', etc.)
         time : float, optional
             Time to plot (default: last frame)
         iz : int, optional
@@ -835,7 +827,7 @@ class GyacomoSimulation:
         nt0d = t0d.size
         if hflux_x.size > nt0d:
             axes[0, 0].plot(t0d, hflux_x[::2], label='ion')
-            axes[0, 0].plot(t0d, hflux_x[1::2], label='electron')
+            axes[0, 0].plot(t0d, hflux_x[1::2], label='elc')
         else:
             axes[0, 0].plot(t0d, hflux_x)
         axes[0, 0].set_title('Radial Heat Flux')
@@ -848,7 +840,7 @@ class GyacomoSimulation:
         t0d, pflux_x = self.load_time_trace('pflux_x')
         if pflux_x.size > nt0d:
             axes[1, 0].plot(t0d, pflux_x[::2], label='ion')
-            axes[1, 0].plot(t0d, pflux_x[1::2], label='electron')
+            axes[1, 0].plot(t0d, pflux_x[1::2], label='elc')
         else:
             axes[1, 0].plot(t0d, pflux_x)
         axes[1, 0].set_title('Radial Particle Flux')

@@ -35,9 +35,9 @@ gyacomo [-i FILE] [-r N|last] [--dp N] [--dy N] [--dz N] [-h] [--version]
 ### How to Stop the Simulation?
 Here are the stopping conditions of GYACOMO: 
 - A nan (overflow) is detected in any field, this can be caused by a too high `dt` (CFL condition) or an unsufficient resolution (`Nkx`, `Nky`, `Nz`)
-- The number of steps exceeds the number provided in `nrun`.
-- The simulation run time exceeds the time defined in `maxruntime`.
-- The simulation reaches the maximal physical time `tmax`.
+- The simulation run time exceeds the time defined in `max_runtime` (`&TIME_STEPPING`).
+- The simulation reaches the final time `t_end` (`&TIME_STEPPING`).
+- The adaptive time step failed `num_failures_max` times in a row (a step below `dt_failure_tol` times the first one).
 - A file named `mystop`is present in the current directory.
 Thus, you can smoothly stop your current simulation by creating an empty file named `mystop` in the directory where the code runs (here `gyacomo/simulations/problem_01`):
 ```bash
@@ -46,13 +46,13 @@ touch mystop
 The code checks if such a file exists every 100 steps (this is set in the `gyacomo/src/tesend.F90` module). If it finds it, it will run the ending procedure and remove the file from the directory. 
 
 ### Checking the Output
-By default (`output_style = 'split'` in `&DIAGNOSTICS`) the code writes its output in the folder `outputs/` (`output_dir`), one small HDF5 file per quantity, Gkeyll-style:
+The code writes its output in the folder `outputs/` (`output_dir` in `&DIAGNOSTICS`), one small HDF5 file per quantity, Gkeyll-style. How often is set in `&TIME_STEPPING`: `num_frames` frames over `t_end`, with `write_3d_frequency`, `write_2d_frequency` and `write_5d_frequency` frames of each kind per frame, and `int_diag_calc_num` time-series samples (the terminal prints `print_frequency` progress lines per frame):
 - `gyacomo-header_0.h5`: input parameters, grids and metric of the run (one per restart);
-- `gyacomo-hflux_x.h5`, `gyacomo-lin_gamma.h5`, ...: time series (fluxes, growth rates, profiler, ...), appended every `flush_every` samples or `flush_seconds` of wall time;
-- `gyacomo-phi_3.h5`, `gyacomo-dens_3.h5`, `gyacomo-obmp_phi_3.h5`, ...: one quantity of one 3d (or outboard-midplane 2d) frame;
-- `gyacomo-moments_2.h5`: the full moments, which are also the restart checkpoints.
+- `gyacomo-ion_hflux_x.h5`, `gyacomo-elc_hflux_x.h5`, `gyacomo-lin_gamma.h5`, ...: time series (fluxes per species, growth rates, profiler, ...), appended every `flush_every` samples or `flush_seconds` of wall time;
+- `gyacomo-field_3.h5` (phi), `gyacomo-ion_M0_3.h5` (gyrocenter density), `gyacomo-ion_obmp_M0_3.h5`, ...: one quantity of one 3d (or outboard-midplane 2d) frame; the moments of each species are Gkeyll's gk moments, chosen with `diag_moments_` in `&SPECIES`;
+- `gyacomo-ion_2.h5`, `gyacomo-elc_2.h5`: the phase-space state of each species, which is also the restart checkpoint.
 
-Every file can be read while the simulation runs. The Python helpers (`load_data.py`, `gyacomo_split.py`) read this folder as well as the old single file, and postgkyl reads the frame and series files as they are (e.g. `pgkyl outputs/gyacomo-hflux_x.h5 plot`). Set `output_style = 'single'` to get the former single `outputs_00.h5`.
+Every file can be read while the simulation runs. The Python helpers (`load_data.py`, `gyacomo_split.py`) read this folder (and old `outputs_XX.h5` files), and postgkyl reads the frame and series files as they are (e.g. `pgkyl outputs/gyacomo-ion_hflux_x.h5 plot`).
 
 Once the simulation is finished, the Python script `minimal_analysis.py` provides a basic example of result analysis. If you followed the tutorial, you should be able to obtain plots by typing:
 ```bash
@@ -60,15 +60,13 @@ python minimal_analysis.py
 ```
 
 ### Restarting a Simulation
-As in Gkeyll, a run is restarted from one of its moments frames with `-r`:
+As in Gkeyll, a run is restarted from one of its phase-space frames with `-r`:
 ```bash
 mpirun -np 8 ./gyacomo.exe --dp 2 --dy 4 -i fort_01.90 -r last > out_01.txt &
 ```
-`-r last` takes the last `outputs/gyacomo-moments_<N>.h5`, `-r N` frame `N`. The restart continues the same timeline in `outputs/`: the time series go on in the same files and the frame numbers continue. Restarting from an earlier frame moves the later frames into `outputs/superseded_<jobnum>/`.
+`-r last` takes the last frame `<N>` of `outputs/gyacomo-<species>_<N>.h5`, `-r N` frame `N` (one file per species). The restart continues the same timeline in `outputs/`: the time series go on in the same files and the frame numbers continue. Restarting from an earlier frame moves the later frames into `outputs/superseded_<jobnum>/`.
 
-The input file of the restart (here `fort_01.90`, a copy of `fort_00.90` with e.g. a larger `tmax`) may change the parameters. `job2load` is not used with `-r`.
-
-With `output_style = 'single'` the former procedure applies: set `job2load = X` in the input file to continue from the last frame of `outputs_XX.h5` (`job2load = -1` for a new start).
+The input file of the restart (here `fort_01.90`, a copy of `fort_00.90` with e.g. a larger `t_end`) may change the parameters. Keep `t_end/num_frames` (and the frequencies) if the frames should stay evenly spaced: the output times are multiples of these periods.
 
 ### Running on Marconi
 

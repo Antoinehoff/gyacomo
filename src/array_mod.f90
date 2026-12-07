@@ -62,16 +62,8 @@ MODULE array
   ! Kinetic spectrum sum_kx,ky(|Napj(z)|^2), (ia,ip,ij,iz) (should be real)
   COMPLEX(xp), DIMENSION(:,:,:,:), ALLOCATABLE :: Napjz
 
-  ! particle density for electron and ions (iky,ikx,iz)
-  COMPLEX(xp), DIMENSION(:,:,:,:), ALLOCATABLE :: dens
-
-  ! particle fluid velocity for electron and ions (iky,ikx,iz)
-  COMPLEX(xp), DIMENSION(:,:,:,:), ALLOCATABLE :: upar
-  COMPLEX(xp), DIMENSION(:,:,:,:), ALLOCATABLE :: uper
-
-  ! particle temperature for electron and ions (iky,ikx,iz)
-  COMPLEX(xp), DIMENSION(:,:,:,:), ALLOCATABLE :: Tpar
-  COMPLEX(xp), DIMENSION(:,:,:,:), ALLOCATABLE :: Tper
-  COMPLEX(xp), DIMENSION(:,:,:,:), ALLOCATABLE :: temp
+  ! gk moments of each species, (ia, moment, iky, ikx, iz): M0, M1, M2par,
+  ! M2perp, M3par, M3perp (see compute_gk_moments in processing_mod)
+  COMPLEX(xp), DIMENSION(:,:,:,:,:), ALLOCATABLE :: gk_moms
 
 END MODULE array

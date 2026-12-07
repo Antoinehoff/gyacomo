@@ -42,22 +42,13 @@ idp1_formatted=$(printf "%02d" $idp1)
 # Copy mpi.config to mpi_XX.config
 cp mpi.config mpi_${idp1_formatted}.config
 
-awk   -v "ID=$id_formatted" '{ 
-        if (NR == 06) print "  job2load        = "ID;
-else print $0}' params_${id_formatted}.in > params_${idp1_formatted}.in
+# The next run continues from the last moments frame of the output (-r last)
+cp params_${id_formatted}.in params_${idp1_formatted}.in
 
-# A split output (output_style = 'split', the default) continues from its last
-# moments frame (-r last); the single style reads the outputs_XX.h5 named by
-# job2load (set above).
-restart_opt="-r last"
-if grep -Eiq "output_style *= *['\"]single" params_${id_formatted}.in; then
-    restart_opt=""
-fi
-
-awk   -v "IDP1=$idp1_formatted" -v "MPI_TOTAL=$mpi_total" -v "MPI1=$mpi1" -v "MPI2=$mpi2" -v "MPI3=$mpi3" -v "RST=$restart_opt" '{
+awk   -v "IDP1=$idp1_formatted" -v "MPI_TOTAL=$mpi_total" -v "MPI1=$mpi1" -v "MPI2=$mpi2" -v "MPI3=$mpi3" '{
      if (NR == 07) print "#SBATCH --error=err_"IDP1".out";
      else if (NR == 08) print "#SBATCH --output=std_"IDP1".out";
-     else if (NR == 12) print "srun -n "MPI_TOTAL" --cpu-bind=cores gyacomo23_dp --dp "MPI1" --dy "MPI2" --dz "MPI3" -i params_"IDP1".in " RST;
+     else if (NR == 12) print "srun -n "MPI_TOTAL" --cpu-bind=cores gyacomo23_dp --dp "MPI1" --dy "MPI2" --dz "MPI3" -i params_"IDP1".in -r last";
 else print $0}' submit_${id_formatted}.sh > submit_${idp1_formatted}.sh
 
 lastjid=$(cat jobid_${id_formatted}.txt)

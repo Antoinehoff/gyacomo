@@ -19,8 +19,8 @@ sim = GyacomoSimulation(
 )
 
 # Modify parameters
-sim.params['BASIC']['tmax'] = 10.0
-sim.params['BASIC']['dt'] = 0.001
+sim.params['TIME_STEPPING']['t_end'] = 10.0
+sim.params['TIME_STEPPING']['dt'] = 0.001   # fixed step (leave out for the adaptive one)
 
 # Grid parameters
 sim.params['GRID']['Nx'] = 4
@@ -46,8 +46,8 @@ sim.params['SPECIES'][1]['k_N_'] = 2.0   # Electron density gradient
 sim.params['SPECIES'][1]['k_T_'] = 2.0   # Electron temperature gradient
 
 # Diagnostics
-sim.params['DIAGNOSTICS']['dtsave_0d'] = 0.1
-sim.params['DIAGNOSTICS']['dtsave_3d'] = 0.5
+sim.params['TIME_STEPPING']['int_diag_calc_num'] = 100   # time series every 0.1
+sim.params['TIME_STEPPING']['num_frames'] = 20           # 3d frames every 0.5
 
 # Setup directory and write params
 print("Setting up simulation directory...")
@@ -56,7 +56,7 @@ sim.setup_directory(clean=True)
 print("\nSimulation parameters:")
 print(f"  Run directory: {sim.run_dir}")
 print(f"  Grid: Nx={sim.params['GRID']['Nx']}, Ny={sim.params['GRID']['Ny']}, Nz={sim.params['GRID']['Nz']}")
-print(f"  Time: dt={sim.params['BASIC']['dt']}, tmax={sim.params['BASIC']['tmax']}")
+print(f"  Time: dt={sim.params['TIME_STEPPING'].get('dt', 'adaptive')}, t_end={sim.params['TIME_STEPPING']['t_end']}")
 print(f"  Executable: {sim.executable}")
 
 # Uncomment to run the simulation

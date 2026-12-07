@@ -13,7 +13,7 @@ PROGRAM test_time_integration
   !
   !   usage: test_time_integration [EE|RK2|RK3|SSP_RK3|ODE23|RK4|DOPRI5]
   USE prec_const,       ONLY: xp
-  USE basic,            ONLY: lu_in
+  USE basic,            ONLY: lu_in, basic_readinputs
   USE parallel,         ONLY: ppinit
   USE time_integration, ONLY: time_integration_readinputs, numerical_scheme, &
                               ntimelevel, A_E, b_E, c_E, updatetlevel, moment_tlevel, set_updatetlevel
@@ -54,10 +54,13 @@ PROGRAM test_time_integration
 
   ! Feed the namelist through a scratch file so nothing is left on disk.
   OPEN(UNIT=lu_in, STATUS='SCRATCH', ACTION='READWRITE', FORM='FORMATTED')
-  WRITE(lu_in,'(A)') '&TIME_INTEGRATION'
-  WRITE(lu_in,'(A)') "  numerical_scheme = '"//TRIM(scheme)//"'"
+  WRITE(lu_in,'(A)') '&TIME_STEPPING'
+  WRITE(lu_in,'(A)') '  t_end        = 1.0'
+  WRITE(lu_in,'(A)') '  dt           = 0.01'
+  WRITE(lu_in,'(A)') "  time_stepper = '"//TRIM(scheme)//"'"
   WRITE(lu_in,'(A)') '/'
   REWIND(lu_in)
+  CALL basic_readinputs
   CALL time_integration_readinputs
   CLOSE(lu_in)
 

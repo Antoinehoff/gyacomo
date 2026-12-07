@@ -106,15 +106,10 @@ read np ny nz <<< $(cat $mpi_config)
 tasks=$((np * ny * nz))
 nodes=$((tasks / cores_per_node))
 
-# Restart option: a split output (output_style = 'split', the default)
-# continues from its last moments frame (-r last); the single style reads the
-# outputs_XX.h5 named by job2load (set in the params file below).
+# A continuation (simid > 0) restarts from the last moments frame (-r last)
 restart_opt=""
 if [[ $((10#$simid)) -gt 0 ]]; then
-    prev_params="params_$(printf "%02d" $((10#$simid - 1))).in"
-    if ! grep -Eiq "output_style *= *['\"]single" "$prev_params" 2>/dev/null; then
-        restart_opt="-r last"
-    fi
+    restart_opt="-r last"
 fi
 
 slurm_script=$(cat <<EOF
@@ -170,8 +165,8 @@ echo "$slurm_script" > "$slurm_script_file"
 chmod +x "$slurm_script_file"
 
 if [[ $simid_num -gt 0 ]]; then
-    # Copy and update job2load in the new param file
-    awk -v "ID=$prev_simid_formatted" '{if ($1 == "job2load") print "  job2load   = "ID; else print $0}' "$params_file" > "$new_params_file"
+    # Copy the param file (the restart is given on the command line, -r last)
+    cp "$params_file" "$new_params_file"
 
     # Check for the previous job ID file
     prev_job_file="jobid_${prev_simid_formatted}.txt"
