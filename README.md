@@ -59,8 +59,8 @@ Gyacomo solves the gyrokinetic Boltzmann equation projected onto a Hermite-Lague
 ## ✅ Gyacomo Can
 
 - Run in parallel using MPI:  
-  `mpirun -np N ./path_to_exec Np Ny Nz`  
-  where `N = Np × Ny × Nz` (parallelization in Hermite modes, binormal, and parallel directions).
+  `mpirun -np N ./path_to_exec -i params.in --dp Np --dy Ny --dz Nz`  
+  where `N = Np × Ny × Nz` (parallelization in Hermite modes, binormal, and parallel directions; `./path_to_exec -h` lists the options).
 
 - Run in **single precision**
 
@@ -208,6 +208,52 @@ modes with kinetic electrons) and the derivation notes in
 term closures (`lf_q* = 1`) are the robust choice below `(P,J) = (4,2)`, and
 kinetic electrons at finite beta need `(P,J) >= (8,4)` with either closure
 (the closure removes the spurious collisionless electron mode of the truncation).
+
+### Command line, output files and restarts
+
+The executable takes options only, in any order:
+
+```
+gyacomo [-i FILE] [-r N|last] [--dp N] [--dy N] [--dz N] [-h] [--version]
+```
+
+`-i` is the input file (default `params.in`, else `fort.90`), `--dp/--dy/--dz` the
+number of MPI processes along p, ky and z (not given: 1 along p and z, the rest
+along ky), `-r` the moments frame to restart from (see below).
+
+By default (`output_style = 'split'` in `&DIAGNOSTICS`) the output is a folder
+of small HDF5 files, Gkeyll-style, written by rank 0 and closed as soon as
+written, so that a run can be inspected while it goes:
+
+| File in `output_dir` (default `outputs/`) | Content |
+|---|---|
+| `<sim>-header_<jobnum>.h5` | input parameters, grids, metric (one per restart) |
+| `<sim>-<series>.h5` | a time series: `gflux_x`, `pflux_x`, `hflux_x`, `parnl_W`, `parnl_dWdt`, `dt`, `dt_est`, `omega_nl`, `lin_gamma`, `lin_omega`, `lin_lnscale`, `profiler` |
+| `<sim>-<quantity>_<frame>.h5` | one quantity of one 3d frame: `phi`, `psi`, `dBpar`, `Na00`, `Napjz`, `dens`, `upar`, `uper`, `Tpar`, `Tper`, `temp` |
+| `<sim>-obmp_<quantity>_<frame>.h5` | the same at the outboard midplane (2d frames) |
+| `<sim>-moments_<frame>.h5` | the full moments, also the restart checkpoint |
+
+`<sim>` is `sim_name` (default `gyacomo`). The frames and series use the
+legacy Gkeyll HDF5 layout (`/StructGridField`, `/StructGrid`, `/timeData`;
+`/DataStruct/timeMesh`, `/DataStruct/data`), so postgkyl reads them as they
+are, e.g. `pgkyl outputs/gyacomo-hflux_x.h5 plot` or
+`pgkyl "outputs/gyacomo-phi_*.h5" collect ...`: complex fields are stored as
+re/im components (per species), kx in increasing order, and the exact grids
+are in `/grid/`. Every file also carries the run metadata as root attributes
+(`time`, `frame`, `changeset`, `builddate`, `jobnum`, `cstep`, the main input
+parameters, ...). The time series are buffered and appended every
+`flush_every` 0d samples (default 100), every `flush_seconds` of wall time
+(default 60) and at every frame. `scripts/python_utilities/gyacomo_split.py`
+reads the folder back in the layout of the former single file, and
+`load_data.py` takes either. `output_style = 'single'` writes the former
+single `outputs_XX.h5` instead.
+
+A run is restarted, as in Gkeyll, from one of its moments frames:
+`gyacomo -i params.in -r 7` (or `-r last`). It continues the same timeline:
+the series go on in the same files, the frame numbers continue, and the
+frames written after the restart frame by an earlier run are moved into
+`outputs/superseded_<jobnum>/`. The `job2load` input still restarts from a
+single `outputs_XX.h5` (both styles).
 
 ### Unit tests
 

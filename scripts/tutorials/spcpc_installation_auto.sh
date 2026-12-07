@@ -177,7 +177,7 @@ make new_prob
 echo ' '
 echo "you can test running it using:"
 echo "cd gyacomo/simulations/problem_01"
-echo "mpirun -np 4 ./gyacomo.exe 1 4 1"
+echo "mpirun -np 4 ./gyacomo.exe --dy 4 -i fort_00.90"
 echo "______________________________________________"
 
 #############################################

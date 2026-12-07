@@ -170,7 +170,7 @@ This creates a new folder, `/gyacomo/simulations/`, with an example of a simulat
 5.1 - Go to the simulation folde `/gyacomo/simulations/problem_01/' and run the code
 ```bash
 cd /gyacomo/simulations/problem_01/
-mpirun -np 4 ./gyacomo 1 4 1 0 > out_00.txt &
+mpirun -np 4 ./gyacomo --dy 4 -i fort_00.90 > out_00.txt &
 ```
 
 5.2 - The code is running now in background. You can check the advancement typing

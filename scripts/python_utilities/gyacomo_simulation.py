@@ -56,7 +56,6 @@ class GyacomoSimulation:
         self.run_dir = Path(run_dir)
         self.jobnum = jobnum
         self.params_file = self.run_dir / "params.in"
-        self.output_file = self.run_dir / f"outputs_{jobnum:02d}.h5"
         self.stdout_file = self.run_dir / f"std_{jobnum:02d}.out"
         
         # Auto-detect executable if not provided
@@ -72,6 +71,21 @@ class GyacomoSimulation:
         if self.params_file.exists():
             self.load_params_from_file(self.params_file)
     
+    @property
+    def output_file(self):
+        """The output: the split output directory (output_style = 'split', the
+        default; output_dir in &DIAGNOSTICS, 'outputs' if not set) when it
+        exists, else the single outputs_XX.h5 of this job number."""
+        diag = self.params.get('DIAGNOSTICS', {}) if hasattr(self, 'params') else {}
+        style = str(diag.get('output_style', 'split')).strip('\'"')
+        outdir = self.run_dir / str(diag.get('output_dir', 'outputs')).strip('\'"')
+        single = self.run_dir / f"outputs_{self.jobnum:02d}.h5"
+        if style == 'split' and outdir.exists():
+            return outdir
+        if single.exists() or style == 'single':
+            return single
+        return outdir
+
     def _find_executable(self):
         """Auto-detect gyacomo executable in bin/ directory."""
         # Look for executable relative to this script
@@ -411,7 +425,7 @@ class GyacomoSimulation:
         # Write params file
         self.write_params_file()
     
-    def run(self, nproc=8, decomposition=None, blocking=True, verbose=True):
+    def run(self, nproc=8, decomposition=None, blocking=True, verbose=True, restart=None):
         """
         Execute Gyacomo simulation with MPI.
 
@@ -429,6 +443,8 @@ class GyacomoSimulation:
             Wait for completion (default: True)
         verbose : bool, optional
             Print output to console (default: True)
+        restart : int or 'last', optional
+            Restart from this moments frame of the split output (gyacomo -r).
 
         Returns
         -------
@@ -452,15 +468,17 @@ class GyacomoSimulation:
         cmd = [
             'mpirun', '-np', str(nproc),
             str(self.executable),
-            str(np_p), str(np_ky), str(np_z)
+            '-i', self.params_file.name,
+            '--dp', str(np_p), '--dy', str(np_ky), '--dz', str(np_z)
         ]
+        if restart is not None:
+            cmd += ['-r', str(restart)]
 
         if verbose:
             print(f"Running: {' '.join(cmd)}")
             print(f"Working directory: {self.run_dir}")
 
-        # Execute. Gyacomo reads params.in from its working directory, so
-        # there is nothing to pipe on stdin.
+        # Execute in the run directory (params.in is given with -i).
         if blocking:
             with open(self.stdout_file, 'w') as stdout_file:
                 result = subprocess.run(
@@ -502,7 +520,7 @@ class GyacomoSimulation:
         if status['output_exists']:
             try:
                 # Load time data
-                t0d = loader.load_h5path(str(self.output_file), 'data/var0d/time')
+                t0d, _ = loader.load_data_0D(str(self.output_file), 'time')
                 status['current_time'] = float(t0d[-1])
                 status['max_time'] = self.params['BASIC']['tmax']
                 status['progress'] = status['current_time'] / status['max_time'] * 100
@@ -579,11 +597,17 @@ class GyacomoSimulation:
         
         if time is None:
             # Load last available frame
-            t3d = loader.load_h5path(str(self.output_file), 'data/var3d/time')
+            t3d = self._frame_times(varname)
             time = t3d[-1]
         
         return loader.load_data_3D_frame(str(self.output_file), varname, time)
     
+    def _frame_times(self, varname):
+        """Times of the 3d frames (single file or split output)."""
+        if loader.gs.is_split(str(self.output_file)):
+            return loader.gs.SplitRun(str(self.output_file)).frame_times(varname)
+        return loader.load_h5path(str(self.output_file), 'data/var3d/time')
+
     def field_to_realspace(self, field_kxkyz, iz=-1):
         """
         Transform 3D spectral field to real space at constant z.
@@ -635,7 +659,7 @@ class GyacomoSimulation:
         ikx = tools.closest_index(kx, kx_val)
         
         # Load 3D time data
-        t3d = loader.load_h5path(str(self.output_file), 'data/var3d/time')
+        t3d = self._frame_times(field_name)
         
         # Apply time range
         if time_range is not None:

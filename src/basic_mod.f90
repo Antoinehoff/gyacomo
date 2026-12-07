@@ -19,12 +19,12 @@ MODULE basic
   INTEGER, PUBLIC, PROTECTED  :: cstep   = 0           ! Current step number (Init from restart file)
   LOGICAL, PUBLIC             :: nlend   = .FALSE.     ! Signal end of run
   LOGICAL, PUBLIC             :: crashed = .FALSE.     ! Signal end of crashed run
-  INTEGER, PUBLIC :: iframe0d ! counting the number of times 0d datasets are outputed (for diagnose)
-  INTEGER, PUBLIC :: iframe2d ! counting the number of times 2d datasets are outputed (for diagnose)
-  INTEGER, PUBLIC :: iframe3d ! counting the number of times 3d datasets are outputed (for diagnose)
-  INTEGER, PUBLIC :: iframe5d ! counting the number of times 5d datasets are outputed (for diagnose)
+  INTEGER, PUBLIC :: iframe0d = 0 ! counting the number of times 0d datasets are outputed (for diagnose)
+  INTEGER, PUBLIC :: iframe2d = 0 ! counting the number of times 2d datasets are outputed (for diagnose)
+  INTEGER, PUBLIC :: iframe3d = 0 ! counting the number of times 3d datasets are outputed (for diagnose)
+  INTEGER, PUBLIC :: iframe5d = 0 ! counting the number of times 5d datasets are outputed (for diagnose)
   ! input file name
-  CHARACTER(len=32), PUBLIC, PROTECTED :: input_file = "params.in" 
+  CHARACTER(len=256), PUBLIC, PROTECTED :: input_file = "params.in" 
   !  List of logical file units
   INTEGER, PUBLIC, PROTECTED :: lu_in   = 90 ! File duplicated from STDIN
   INTEGER, PUBLIC, PROTECTED :: lu_stop = 91 ! stop file, see subroutine TESEND
@@ -189,44 +189,28 @@ CONTAINS
   END SUBROUTINE
   !================================================================================
   SUBROUTINE find_input_file
-    USE parallel, ONLY: my_id
+    ! The input file is the one given with -i (see the cli module); without
+    ! it, params.in or fort.90 in the working directory, as before.
+    USE cli, ONLY: cli_input
     IMPLICIT NONE
-    CHARACTER(len=32) :: str_
-    INTEGER :: nargs, fileid, l, ierr
     LOGICAL :: mlexist, file_found
-    nargs = COMMAND_ARGUMENT_COUNT()
     file_found = .false. ! to check if the input file was correctly set
-
-    ! Input param, option 1: input file is defined with an index as command argument
-    IF((nargs .EQ. 1) .OR. (nargs .EQ. 4)) THEN 
-      CALL GET_COMMAND_ARGUMENT(nargs, str_, l, ierr)
-      READ(str_(1:l),'(i3)')  fileid
-      ! Old verson with "fort_XX.90" format (for retro compatibility)
-      WRITE(input_file,'(a,a1,i2.2,a3)') 'fort','_',fileid,'.90'
-      INQUIRE(file=input_file, exist=mlexist)
-      IF( mlexist ) THEN
-        CALL speak('Reading input '// input_file,0)
-        OPEN(lu_in, file=input_file)
-        file_found = .true.
-      ELSE
-        ! new verson with "params_XX.in" format
-        WRITE(input_file,'(a,a1,i2.2,a3)') 'params','_',fileid,'.in'
-        INQUIRE(file=input_file, exist=mlexist)
-        IF( mlexist ) THEN
-          CALL speak('Reading input '// input_file,0)
-          OPEN(lu_in, file=input_file)
-          file_found = .true.
-        ENDIF
-      ENDIF
-      IF (.NOT. file_found) THEN
-        WRITE(*,*)  'Error stop: ' // input_file // ' not found.'
+    IF (LEN_TRIM(cli_input) .GT. 0) THEN
+      input_file = cli_input
+      INQUIRE(file=TRIM(input_file), exist=mlexist)
+      IF (.NOT. mlexist) THEN
+        WRITE(*,*)  'Error stop: input file '//TRIM(input_file)//' not found.'
         ERROR STOP
       ENDIF
+      CALL speak('Reading input '//TRIM(input_file),0)
+      OPEN(lu_in, file=TRIM(input_file))
+      file_found = .true.
     ELSE
-      ! Input param, option 2: a fort.90 or parameter.in input file is present
+      ! Default: a fort.90 or params.in input file is present
       INQUIRE(file='fort.90', exist=mlexist)
       IF ( mlexist ) THEN
         CALL speak('Reading default input file (fort.90)',1)
+        input_file = 'fort.90'
         OPEN(lu_in, file='fort.90')
         file_found = .true.
       ENDIF
@@ -234,11 +218,12 @@ CONTAINS
       INQUIRE(file='params.in', exist=mlexist)
       IF ( mlexist ) THEN
         CALL speak('Reading default input file (params.in)',1)
+        input_file = 'params.in'
         OPEN(lu_in, file='params.in')
         file_found = .true.
-      ENDIF        
+      ENDIF
     ENDIF
-    IF(.NOT. file_found) ERROR STOP "Error stop: basic input file not found (a file named params.in or fort.90 must be present)"
+    IF(.NOT. file_found) ERROR STOP "Error stop: input file not found (give one with -i, or have params.in or fort.90 in the working directory)"
 
   END SUBROUTINE find_input_file
   !================================================================================

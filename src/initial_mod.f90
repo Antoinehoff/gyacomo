@@ -85,6 +85,7 @@ CONTAINS
     USE closure,          ONLY: apply_closure_model, apply_landau_fluid_closure, hierarchy_closure
     USE ghosts,           ONLY: update_ghosts_moments, update_ghosts_EM
     USE restarts,         ONLY: load_moments, job2load
+    USE cli,              ONLY: cli_restart_frame
     USE processing,       ONLY: compute_fluid_moments, compute_radial_heatflux, compute_radial_transport
     USE nonlinear,        ONLY: compute_Sapj, nonlinear_init
     USE ExB_shear_flow,   ONLY: Restore_ExB_shear_flow
@@ -92,7 +93,8 @@ CONTAINS
     CALL set_updatetlevel(1)
     !!!!!! Set the moments arrays Nepj, Nipj and phi!!!!!!
     ! through loading a previous state
-    IF ( job2load .GE. 0 ) THEN
+    ! -r on the command line (split moments frame) or job2load (legacy file)
+    IF ( (cli_restart_frame() .GE. -1) .OR. (job2load .GE. 0) ) THEN
       CALL speak('Load moments',2)
       CALL load_moments ! get N_0
       ! the checkpoint holds already shifted moments, put the kx grid and the

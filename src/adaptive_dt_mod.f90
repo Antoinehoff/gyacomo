@@ -57,6 +57,8 @@ MODULE adaptive_dt
   LOGICAL,     PUBLIC, PROTECTED :: adt_stop   = .FALSE. ! the stable step fell below dt_min (checked by tesend)
   ! Linear limit per local (ky,kx) mode, for the output file
   REAL(xp), DIMENSION(:,:), ALLOCATABLE, PUBLIC, PROTECTED :: dt_lin_map
+  ! the same, whole (ky,kx), gathered on rank 0 for the output file
+  REAL(xp), DIMENSION(:,:), ALLOCATABLE :: dt_lin_map_full
 
   !! Private state
   REAL(xp), PARAMETER :: HUGE_H   = 1.0e30_xp ! "no limit"
@@ -90,6 +92,7 @@ MODULE adaptive_dt
   END INTERFACE
 
   PUBLIC :: adaptive_dt_readinputs, adaptive_dt_outputinputs, adaptive_dt_finalize_output
+  PUBLIC :: adaptive_dt_gather_map
   PUBLIC :: adaptive_dt_init, adaptive_dt_update
   ! Building blocks, public for the unit tests
   PUBLIC :: matvec_iface, setup_stability, stability_function, h_stab, h_of_omega
@@ -129,17 +132,39 @@ CONTAINS
       ERROR STOP '>> ERROR << ADAPTIVE_DT: give a positive dt_lin when estimate_dt_lin is off'
   END SUBROUTINE adaptive_dt_readinputs
 
+  SUBROUTINE adaptive_dt_gather_map
+    ! Gather the dt_lin map on rank 0 for adaptive_dt_outputinputs (collective:
+    ! every rank calls it, before the output file is written).
+    USE grid,     ONLY: local_nky, local_nkx, local_nz, total_nky, total_nkx, total_nz
+    USE parallel, ONLY: gather_xyz_real, num_procs
+    IMPLICIT NONE
+    REAL(xp), DIMENSION(:,:,:), ALLOCATABLE :: map_loc, map_full
+    INTEGER :: iz
+    IF (.NOT. ALLOCATED(dt_lin_map)) RETURN
+    ! gather_xyz_real works on (ky,kx,z) fields: replicate the map along z
+    ALLOCATE(map_loc(local_nky,local_nkx,local_nz), map_full(total_nky,total_nkx,total_nz))
+    DO iz = 1,local_nz
+      map_loc(:,:,iz) = dt_lin_map
+    ENDDO
+    map_full = 0._xp
+    IF (num_procs .EQ. 1) THEN
+      map_full = map_loc
+    ELSE
+      CALL gather_xyz_real(map_loc, map_full, local_nky, total_nky, total_nkx, local_nz, total_nz)
+    ENDIF
+    IF (ALLOCATED(dt_lin_map_full)) DEALLOCATE(dt_lin_map_full)
+    ALLOCATE(dt_lin_map_full(total_nky,total_nkx))
+    dt_lin_map_full = map_full(:,:,1)
+    DEALLOCATE(map_loc, map_full)
+  END SUBROUTINE adaptive_dt_gather_map
+
   SUBROUTINE adaptive_dt_outputinputs(fid)
     ! Write the parameters and the result of the linear estimate to the output
     ! file. A group (not a 0d dataset) because it also holds the dt_lin map.
     USE futils,   ONLY: creatg, attach, putarr
-    USE grid,     ONLY: local_nky, local_nkx, local_nz, total_nky, total_nkx, total_nz
-    USE parallel, ONLY: gather_xyz_real, num_procs
     IMPLICIT NONE
     INTEGER, INTENT(in) :: fid
     CHARACTER(len=256)  :: str
-    REAL(xp), DIMENSION(:,:,:), ALLOCATABLE :: map_loc, map_full
-    INTEGER :: iz
     WRITE(str,'(a)') '/data/input/adaptive_dt'
     CALL creatg(fid, TRIM(str), 'Adaptive time step input and linear stability estimate')
     CALL attach(fid, TRIM(str), "use_adaptive_dt",   use_adaptive_dt)
@@ -165,21 +190,10 @@ CONTAINS
     CALL attach(fid, TRIM(str), "n_rhs_evals",       n_rhs_evals)
     CALL attach(fid, TRIM(str), "arnoldi_time",      arnoldi_time)
     CALL attach(fid, TRIM(str), "dt_initial",        dt_used)
-    IF (ALLOCATED(dt_lin_map)) THEN
-      ! gather_xyz_real works on (ky,kx,z) fields: replicate the map along z
-      ALLOCATE(map_loc(local_nky,local_nkx,local_nz), map_full(total_nky,total_nkx,total_nz))
-      DO iz = 1,local_nz
-        map_loc(:,:,iz) = dt_lin_map
-      ENDDO
-      map_full = 0._xp
-      IF (num_procs .EQ. 1) THEN
-        map_full = map_loc
-      ELSE
-        CALL gather_xyz_real(map_loc, map_full, local_nky, total_nky, total_nkx, local_nz, total_nz)
-      ENDIF
-      CALL putarr(fid, TRIM(str)//'/dt_lin_kykx', map_full(:,:,1), 'linear stability limit per (ky,kx) mode', ionode=0)
-      DEALLOCATE(map_loc, map_full)
-    ENDIF
+    ! the map is gathered beforehand by adaptive_dt_gather_map (collective),
+    ! so that this routine can run on the writing rank alone
+    IF (ALLOCATED(dt_lin_map_full)) &
+      CALL putarr(fid, TRIM(str)//'/dt_lin_kykx', dt_lin_map_full, 'linear stability limit per (ky,kx) mode', ionode=0)
   END SUBROUTINE adaptive_dt_outputinputs
 
   SUBROUTINE adaptive_dt_finalize_output(fid)

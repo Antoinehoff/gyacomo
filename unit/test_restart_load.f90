@@ -16,8 +16,12 @@ PROGRAM test_restart_load
   !   02  read:         (4,2) run restarted from it: every element must match
   !   03  read_bigger:  (6,3) run: match for p <= 4, j <= 2, zero above
   !   04  read_smaller: (2,1) run: match everywhere
-  ! "make check" runs 01 on one rank, then 02-04 on the decompositions of
-  ! RESTART_DIMS, in the test object directory.
+  !   05  read_split:   (4,2) run restarted (-r 0) from the split checkpoint
+  !                     outputs/gyacomo-moments_0.h5 that 01 also writes
+  ! "make check" runs 01 on one rank, then 02-05 on the decompositions of
+  ! RESTART_DIMS, in the test object directory. The decomposition arguments
+  ! reach ppinit through cli_set_decomposition (the gyacomo executable takes
+  ! them as --dp --dy --dz), the input file through cli_set_input.
   USE prec_const, ONLY: xp
   USE basic,      ONLY: basic_data, time, cstep
   USE parallel,   ONLY: ppinit, my_id, num_procs, num_procs_p, num_procs_ky, num_procs_z
@@ -29,6 +33,8 @@ PROGRAM test_restart_load
   USE fields,     ONLY: moments
   USE restarts,   ONLY: load_moments
   USE futils,     ONLY: creatf, creatg, attach, putarr, closef
+  USE cli,        ONLY: cli_set_decomposition, cli_set_input, cli_set_restart
+  USE output_io,  ONLY: io_mkdir
   USE mpi
   USE test_harness
   IMPLICIT NONE
@@ -49,10 +55,19 @@ PROGRAM test_restart_load
   REAL(xp) :: tol
   COMPLEX(xp) :: got, want
   COMPLEX(xp), ALLOCATABLE :: full(:,:,:,:,:,:)
+  CHARACTER(len=16) :: arg
+  INTEGER :: dims(3), k
 
+  IF (COMMAND_ARGUMENT_COUNT() .GE. 3) THEN
+    DO k = 1, 3
+      CALL GET_COMMAND_ARGUMENT(k, arg)
+      READ(arg,*) dims(k)
+    ENDDO
+    CALL cli_set_decomposition(dims(1), dims(2), dims(3))
+  ENDIF
   CALL ppinit
   IF (COMMAND_ARGUMENT_COUNT() .LT. 4) THEN
-    IF (my_id .EQ. 0) WRITE(*,'(A)') 'usage: test_restart_load <np> <nky> <nz> <01|02|03|04>'
+    IF (my_id .EQ. 0) WRITE(*,'(A)') 'usage: test_restart_load <np> <nky> <nz> <01|02|03|04|05>'
     CALL MPI_ABORT(MPI_COMM_WORLD, 2, ierr)
   ENDIF
   CALL GET_COMMAND_ARGUMENT(4, mode, l, ierr)
@@ -61,13 +76,16 @@ PROGRAM test_restart_load
   CASE ('02'); pmax_in = F_PMAX; jmax_in = F_JMAX; job2load_in =  0 ! read
   CASE ('03'); pmax_in = 6;      jmax_in = 3;      job2load_in =  0 ! read_bigger
   CASE ('04'); pmax_in = 2;      jmax_in = 1;      job2load_in =  0 ! read_smaller
+  CASE ('05'); pmax_in = F_PMAX; jmax_in = F_JMAX; job2load_in = -1 ! read_split
+    CALL cli_set_restart('0')
   CASE DEFAULT
     IF (my_id .EQ. 0) WRITE(*,'(A)') 'unknown mode "'//TRIM(mode)//'"'
     CALL MPI_ABORT(MPI_COMM_WORLD, 2, ierr)
   END SELECT
 
-  ! basic_data opens params_<mode>.in (the last command line argument)
+  ! basic_data opens params_<mode>.in
   IF (my_id .EQ. 0) CALL write_input_deck('params_'//TRIM(mode)//'.in')
+  CALL cli_set_input('params_'//TRIM(mode)//'.in')
   CALL MPI_BARRIER(MPI_COMM_WORLD, ierr)
   CALL basic_data
   CALL readinputs
@@ -111,6 +129,34 @@ PROGRAM test_restart_load
       CALL attach(fid, DSET, 'cstep',  F_CSTEP)
       CALL attach(fid, DSET, 'time',   F_TIME)
       CALL attach(fid, DSET, 'jobnum', 0)
+      CALL closef(fid)
+      ! the same frame as a split checkpoint (output_mod: out_put_moments)
+      CALL io_mkdir('outputs')
+#ifdef SINGLE_PRECISION
+      CALL creatf('outputs/gyacomo-moments_0.h5', fid, 'restart test')
+#else
+      CALL creatf('outputs/gyacomo-moments_0.h5', fid, 'restart test', real_prec='d')
+#endif
+      CALL creatg(fid, '/data',             'data')
+      CALL creatg(fid, '/data/input',       'input')
+      CALL creatg(fid, '/data/input/model', 'model')
+      CALL creatg(fid, '/data/input/grid',  'grid')
+      CALL creatg(fid, '/data/grid',        'grid arrays')
+      CALL creatg(fid, '/data/var5d',       '5d profiles')
+      CALL attach(fid, '/data/input/model', 'Na',  total_na)
+      CALL attach(fid, '/data/input/grid',  'Np',  total_np)
+      CALL attach(fid, '/data/input/grid',  'Nj',  total_nj)
+      CALL attach(fid, '/data/input/grid',  'Nky', total_nky)
+      CALL attach(fid, '/data/input/grid',  'Nkx', total_nkx)
+      CALL attach(fid, '/data/input/grid',  'Nz',  total_nz)
+      CALL attach(fid, '/data/input/grid',  'deltap', deltap)
+      CALL putarr(fid, '/data/grid/coordky', kyarray_full)
+      CALL putarr(fid, '/data/grid/coordkx', kxarray_full)
+      CALL putarr(fid, '/data/grid/coordz',  zarray_full)
+      CALL putarr(fid, '/data/var5d/moments', full)
+      CALL attach(fid, '/data/var5d/moments', 'cstep',  F_CSTEP)
+      CALL attach(fid, '/data/var5d/moments', 'time',   F_TIME)
+      CALL attach(fid, '/data/var5d/moments', 'jobnum', 0)
       CALL closef(fid)
       DEALLOCATE(full)
       CALL start_suite('restart load [write]')

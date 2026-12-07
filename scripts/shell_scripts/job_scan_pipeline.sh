@@ -60,7 +60,7 @@ do
              if (NR == 2) print "#SBATCH --job-name=" P_ "_" J_ "_" P1 "_" A1 "_" P2 "_" A2; 
         else if (NR == 3) print "#SBATCH --time="TR;
         else if (NR == 4) print "#SBATCH --nodes="Nnod;
-        else if (NR == 13)print "srun --cpu-bind=cores ./gyacomo " np " " ny " " nz " 0";
+        else if (NR == 13)print "srun --cpu-bind=cores ./gyacomo --dp " np " --dy " ny " --dz " nz " -i fort_00.90";
         else print $0}' ../submit_00.cmd > submit_00.cmd
         # Create new fort file from older one
         awk -v "P_=$P" -v "J_=$J" \

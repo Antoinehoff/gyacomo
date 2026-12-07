@@ -173,7 +173,7 @@ $(OBJDIR)/diagnose.o : src/srcinfo.h
 
 # Main source dependencies
 FOBJ=$(OBJDIR)/adaptive_dt_mod.o $(OBJDIR)/advance_field_mod.o $(OBJDIR)/array_mod.o $(OBJDIR)/auxval.o \
-$(OBJDIR)/basic_mod.o $(OBJDIR)/coeff_mod.o $(OBJDIR)/closure_mod.o $(OBJDIR)/circular_mod.o \
+$(OBJDIR)/basic_mod.o $(OBJDIR)/cli_mod.o $(OBJDIR)/coeff_mod.o $(OBJDIR)/closure_mod.o $(OBJDIR)/circular_mod.o \
 $(OBJDIR)/collision_mod.o $(OBJDIR)/coulomb_matrices_mod.o $(OBJDIR)/nonlinear_mod.o $(OBJDIR)/control.o \
 $(OBJDIR)/diagnostics_mod.o $(OBJDIR)/endrun.o \
 $(OBJDIR)/ExB_shear_flow_mod.o \
@@ -182,7 +182,7 @@ $(OBJDIR)/ghosts_mod.o $(OBJDIR)/grid_mod.o \
 $(OBJDIR)/initial_mod.o $(OBJDIR)/lag_interp_mod.o $(OBJDIR)/linear_growth_mod.o \
 $(OBJDIR)/main.o \
 $(OBJDIR)/memory.o $(OBJDIR)/miller_mod.o $(OBJDIR)/model_mod.o \
-$(OBJDIR)/moments_eq_rhs_mod.o $(OBJDIR)/numerics_mod.o $(OBJDIR)/parallel_mod.o \
+$(OBJDIR)/moments_eq_rhs_mod.o $(OBJDIR)/numerics_mod.o $(OBJDIR)/output_io_mod.o $(OBJDIR)/output_mod.o $(OBJDIR)/parallel_mod.o \
 $(OBJDIR)/ppexit.o $(OBJDIR)/prec_const_mod.o \
 $(OBJDIR)/processing_mod.o $(OBJDIR)/readinputs.o $(OBJDIR)/restarts_mod.o \
 $(OBJDIR)/solve_EM_fields.o $(OBJDIR)/species_mod.o $(OBJDIR)/stepon.o $(OBJDIR)/tesend.o \
@@ -224,8 +224,20 @@ $(OBJDIR)/CLA_mod.o $(OBJDIR)/vmec_mod.o
 	$(F90) -c $(F90FLAGS) $(FPPFLAGS) $(EXTMOD) $(EXTINC) src/auxval.f90 -o $@
 
  $(OBJDIR)/basic_mod.o : src/basic_mod.f90 \
- 	 $(OBJDIR)/prec_const_mod.o $(OBJDIR)/parallel_mod.o
+ 	 $(OBJDIR)/prec_const_mod.o $(OBJDIR)/parallel_mod.o $(OBJDIR)/cli_mod.o
 	$(F90) -c $(F90FLAGS) $(FPPFLAGS) $(EXTMOD) $(EXTINC) src/basic_mod.f90 -o $@
+
+ $(OBJDIR)/cli_mod.o : src/cli_mod.f90
+	$(F90) -c $(F90FLAGS) $(FPPFLAGS) $(EXTMOD) $(EXTINC) src/cli_mod.f90 -o $@
+
+ $(OBJDIR)/output_io_mod.o : src/output_io_mod.f90 \
+ 	 $(OBJDIR)/prec_const_mod.o
+	$(F90) -c $(F90FLAGS) $(FPPFLAGS) $(EXTMOD) $(EXTINC) src/output_io_mod.f90 -o $@
+
+ $(OBJDIR)/output_mod.o : src/output_mod.f90 \
+ 	 $(OBJDIR)/prec_const_mod.o $(OBJDIR)/output_io_mod.o $(OBJDIR)/basic_mod.o \
+	 $(OBJDIR)/parallel_mod.o $(OBJDIR)/cli_mod.o
+	$(F90) -c $(F90FLAGS) $(FPPFLAGS) $(EXTMOD) $(EXTINC) src/output_mod.f90 -o $@
 
  $(OBJDIR)/calculus_mod.o : src/calculus_mod.f90  \
  	 $(OBJDIR)/basic_mod.o $(OBJDIR)/prec_const_mod.o $(OBJDIR)/grid_mod.o \
@@ -260,7 +272,7 @@ $(OBJDIR)/CLA_mod.o $(OBJDIR)/vmec_mod.o
 	 $(OBJDIR)/auxval.o $(OBJDIR)/geometry_mod.o $(OBJDIR)/prec_const_mod.o \
      $(OBJDIR)/basic_mod.o $(OBJDIR)/ppexit.o $(OBJDIR)/readinputs.o $(OBJDIR)/tesend.o \
      $(OBJDIR)/diagnostics_mod.o $(OBJDIR)/linear_growth_mod.o $(OBJDIR)/stepon.o \
-     $(OBJDIR)/adaptive_dt_mod.o
+     $(OBJDIR)/adaptive_dt_mod.o $(OBJDIR)/cli_mod.o
 	$(F90) -c $(F90FLAGS) $(FPPFLAGS) $(EXTMOD) $(EXTINC) src/control.f90 -o $@
 
  $(OBJDIR)/coulomb_matrices_mod.o : src/coulomb_matrices_mod.f90
@@ -276,7 +288,9 @@ $(OBJDIR)/CLA_mod.o $(OBJDIR)/vmec_mod.o
      $(OBJDIR)/basic_mod.o $(OBJDIR)/fields_mod.o \
 	 $(OBJDIR)/grid_mod.o $(OBJDIR)/initial_mod.o $(OBJDIR)/model_mod.o \
 	 $(OBJDIR)/time_integration_mod.o $(OBJDIR)/parallel_mod.o $(OBJDIR)/units_mod.o \
-	 $(OBJDIR)/linear_growth_mod.o $(OBJDIR)/adaptive_dt_mod.o $(OBJDIR)/nonlinear_mod.o
+	 $(OBJDIR)/linear_growth_mod.o $(OBJDIR)/adaptive_dt_mod.o $(OBJDIR)/nonlinear_mod.o \
+	 $(OBJDIR)/geometry_mod.o $(OBJDIR)/species_mod.o $(OBJDIR)/closure_mod.o $(OBJDIR)/collision_mod.o \
+	 $(OBJDIR)/output_mod.o
 	$(F90) -c $(F90FLAGS) $(FPPFLAGS) $(EXTMOD) $(EXTINC) src/diagnostics_mod.f90 -o $@
 
  $(OBJDIR)/endrun.o : src/endrun.f90 \
@@ -322,7 +336,8 @@ $(OBJDIR)/CLA_mod.o $(OBJDIR)/vmec_mod.o
 	 $(OBJDIR)/solve_EM_fields.o $(OBJDIR)/prec_const_mod.o $(OBJDIR)/ghosts_mod.o \
 	 $(OBJDIR)/grid_mod.o $(OBJDIR)/collision_mod.o $(OBJDIR)/closure_mod.o \
 	 $(OBJDIR)/nonlinear_mod.o \
-	 $(OBJDIR)/restarts_mod.o $(OBJDIR)/time_integration_mod.o $(OBJDIR)/utility_mod.o
+	 $(OBJDIR)/restarts_mod.o $(OBJDIR)/time_integration_mod.o $(OBJDIR)/utility_mod.o \
+	 $(OBJDIR)/cli_mod.o
 	$(F90) -c $(F90FLAGS) $(FPPFLAGS) $(EXTMOD) $(EXTINC) src/initial_mod.f90 -o $@
 
  $(OBJDIR)/lag_interp_mod.o : src/lag_interp_mod.f90 \
@@ -372,7 +387,7 @@ $(OBJDIR)/CLA_mod.o $(OBJDIR)/vmec_mod.o
 	$(F90) -c $(F90FLAGS) $(FPPFLAGS) $(EXTMOD) $(EXTINC) src/numerics_mod.f90 -o $@
 
  $(OBJDIR)/parallel_mod.o : src/parallel_mod.f90 \
- 	 $(OBJDIR)/prec_const_mod.o
+ 	 $(OBJDIR)/prec_const_mod.o $(OBJDIR)/cli_mod.o
 	$(F90) -c $(F90FLAGS) $(FPPFLAGS) $(EXTMOD) $(EXTINC) src/parallel_mod.f90 -o $@
 
  $(OBJDIR)/ppexit.o : src/ppexit.f90 \
@@ -396,7 +411,7 @@ $(OBJDIR)/CLA_mod.o $(OBJDIR)/vmec_mod.o
 	$(F90) -c $(F90FLAGS) $(FPPFLAGS) $(EXTMOD) $(EXTINC) src/readinputs.f90 -o $@
 
  $(OBJDIR)/restarts_mod.o : src/restarts_mod.f90   \
-	 $(OBJDIR)/grid_mod.o $(OBJDIR)/time_integration_mod.o
+	 $(OBJDIR)/grid_mod.o $(OBJDIR)/time_integration_mod.o $(OBJDIR)/output_mod.o
 	$(F90) -c $(F90FLAGS) $(FPPFLAGS) $(EXTMOD) $(EXTINC) src/restarts_mod.f90 -o $@
 
  $(OBJDIR)/solve_EM_fields.o : src/solve_EM_fields.f90 \
@@ -474,7 +489,7 @@ UNIT_PROGS = test_prec_const test_utility test_lag_interp test_calculus \
              test_ExB_shear_flow test_linear_growth test_bpar test_staggered_z \
              test_adaptive_dt test_vmec test_adiab_e test_nonlinear_closure \
              test_parnl test_cons_dz test_coulomb_matrices \
-             test_landau_fluid_closure test_gather test_restart_load
+             test_landau_fluid_closure test_gather test_restart_load test_output_io
 UNIT_EXECS = $(addprefix $(UNITBINDIR)/,$(UNIT_PROGS))
 UNIT_OBJS  = $(addprefix $(UNITOBJDIR)/,$(addsuffix .o,$(UNIT_PROGS)))
 
@@ -515,9 +530,10 @@ GATHER_DIMS = 1,8,1 1,1,8 1,4,2 2,2,2 2,4,1 4,1,2
 
 # The restart suite is multi-rank too: mode 01 (one rank) writes a (4,2)
 # checkpoint in the test object directory, modes 02-04 read it back on every
-# decomposition below as a (4,2), (6,3) and (2,1) run.
+# decomposition below as a (4,2), (6,3) and (2,1) run, mode 05 reads the
+# same frame from its split checkpoint (outputs/gyacomo-moments_0.h5).
 RESTART_DIMS  = 1,1,1 1,8,1 1,1,8 2,2,2 4,1,2 1,4,2 2,4,1
-RESTART_MODES = 02 03 04
+RESTART_MODES = 02 03 04 05
 
 check:
 	@$(MAKE) --no-print-directory run-unit-tests \
@@ -565,7 +581,7 @@ run-unit-tests: dirs unitdirs src/srcinfo.h $(UNIT_EXECS)
 	  set -- $$(echo $$d | tr , ' '); n=$$(( $$1 * $$2 * $$3 )); \
 	  ( cd $(UNITOBJDIR) && $(MPIRUN) $$n $(abspath $(UNITBINDIR))/test_restart_load $$1 $$2 $$3 $$m ) || fail=`expr $$fail + 1`; \
 	done; done; \
-	rm -f $(UNITOBJDIR)/outputs_00.h5 $(UNITOBJDIR)/params_0[1-4].in; \
+	rm -rf $(UNITOBJDIR)/outputs_00.h5 $(UNITOBJDIR)/params_0[1-5].in $(UNITOBJDIR)/outputs; \
 	if [ $$fail -eq 0 ]; then \
 	  echo "== all unit tests passed =="; \
 	else \

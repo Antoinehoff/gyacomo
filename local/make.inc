@@ -56,6 +56,13 @@ endif
 
 IDIRS := -I$(FUTILS_DIR)/include/$(OPTLEVEL)
 
+# hdf5.mod: the split output (src/output_io_mod.f90) calls HDF5 directly
+ifdef HDF5
+  IDIRS += -I$(HDF5)/include
+else
+  IDIRS += -I$(HDF5_LIB)/../include
+endif
+
 LIBS  := -lfutils -lhdf5_fortran -lhdf5 -lz -ldl -lpthread
 
 ifdef HDF5

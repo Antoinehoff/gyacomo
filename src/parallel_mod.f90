@@ -44,31 +44,51 @@ CONTAINS
 
   SUBROUTINE ppinit
     ! Init the parallel environment
+    USE cli, ONLY: cli_error, cli_help, cli_version, cli_dp, cli_dy, cli_dz, &
+                   cli_print_usage, cli_print_version
+    USE, INTRINSIC :: iso_fortran_env, ONLY: OUTPUT_UNIT
     IMPLICIT NONE
     ! Variables for cartesian domain decomposition
     INTEGER, PARAMETER :: ndims=3 ! p, kx and z
     INTEGER, DIMENSION(ndims) :: dims=0, coords=0
     LOGICAL :: periods(ndims) = .FALSE., reorder=.FALSE.
-    CHARACTER(len=32) :: str
-    INTEGER :: nargs, i, l
     CALL MPI_INIT(ierr)
     CALL MPI_COMM_RANK (MPI_COMM_WORLD,     my_id, ierr)
     CALL MPI_COMM_SIZE (MPI_COMM_WORLD, num_procs, ierr)
-    nargs = COMMAND_ARGUMENT_COUNT()
-    !
-    IF( nargs .GT. 1 ) THEN
-       DO i=1,ndims
-          CALL GET_COMMAND_ARGUMENT(i, str, l, ierr)
-          READ(str(1:l),'(i3)')  dims(i)
-       END DO
-       IF( PRODUCT(dims) .NE. num_procs ) THEN
-        IF(my_id .EQ. 0) WRITE(*, '(a,i4,a,i4)') 'Product of dims: ', PRODUCT(dims), " is not consistent WITH NPROCS=",num_procs
-          CALL MPI_ABORT(MPI_COMM_WORLD, -2, ierr)
-       END IF
+    ! Act on the command line (parsed by cli_parse before MPI was started)
+    IF (LEN_TRIM(cli_error) .GT. 0) THEN
+      IF (my_id .EQ. 0) THEN
+        CALL cli_print_usage(OUTPUT_UNIT)
+        WRITE(*,'(A)') ''
+        WRITE(*,'(A)') 'error: '//TRIM(cli_error)
+      ENDIF
+      CALL MPI_ABORT(MPI_COMM_WORLD, 2, ierr)
+    ENDIF
+    IF (cli_help .OR. cli_version) THEN
+      IF (my_id .EQ. 0) THEN
+        IF (cli_version) CALL cli_print_version(OUTPUT_UNIT)
+        IF (cli_help)    CALL cli_print_usage(OUTPUT_UNIT)
+      ENDIF
+      CALL MPI_FINALIZE(ierr)
+      RETURN ! the caller (control) stops here too
+    ENDIF
+    ! MPI decomposition p x ky x z (--dp/--dy/--dz, the ones not given are
+    ! 1 along p and z and whatever is left along ky)
+    dims(1) = MAX(cli_dp,1)
+    dims(3) = MAX(cli_dz,1)
+    IF (cli_dy .GT. 0) THEN
+      dims(2) = cli_dy
     ELSE
-      dims(1) = 1
-      dims(2) = num_procs
-      dims(3) = 1
+      dims(2) = num_procs/(dims(1)*dims(3))
+    ENDIF
+    IF( PRODUCT(dims) .NE. num_procs ) THEN
+      IF(my_id .EQ. 0) THEN
+        CALL cli_print_usage(OUTPUT_UNIT)
+        WRITE(*,'(A)') ''
+        WRITE(*,'(a,i0,a,i0,a,i0,a,i0,a)') 'error: the decomposition --dp ',dims(1),' --dy ',dims(2),&
+          ' --dz ',dims(3),' does not match the ', num_procs,' MPI processes'
+      ENDIF
+      CALL MPI_ABORT(MPI_COMM_WORLD, 2, ierr)
     END IF
     num_procs_p  = dims(1) ! Number of processes along p
     num_procs_ky = dims(2) ! Number of processes along kx

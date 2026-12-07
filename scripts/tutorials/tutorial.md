@@ -3,29 +3,29 @@ This tutorial provides guidance on running Gyacomo in a new installation. It is 
 It is meant to be followed once `sh new_prob.sh` has been run in `/gyacomo` which creates an example problem directory `/gyacomo/simulations/problem_01`. The following commands are expected to be run from the example problem directory.
 
 ### How to Run the Code Locally After Executing `new_prob.sh` in `/gyacomo` Directory?
+The executable takes options only (any order); `./gyacomo.exe -h` lists them:
+```
+gyacomo [-i FILE] [-r N|last] [--dp N] [--dy N] [--dz N] [-h] [--version]
+```
 - For a single-core run, execute:
     ```bash
-    ./gyacomo.exe
+    ./gyacomo.exe -i fort_00.90
     ```
+    Without `-i`, the code reads `params.in` (or `fort.90`) in the current directory.
 - For a multi-core run, use:
     ```bash
-    mpirun -np N ./gyacomo.exe np nky nz
+    mpirun -np N ./gyacomo.exe --dp np --dy nky --dz nz -i fort_00.90
     ```
-    Here, `N` is the total number of processes, `np` is the number in the `p` direction (Hermite polynomials), `nky` is the number of poloidal wavenumbers, and `nz` is the number of parallel planes. The relation `N = np x nky x nz` must be satisfied.
-In both commands above, the input parameters are expected to be in a `fort.90` file present in the directory where the code is run. You can append an additional integer `X` at the end of both single and multi-core runs, which points to an input file `fort_XX.90` where `XX` is the two-digit version of the number `X`. This allows for clearer restarts by indexing each consecutive run.
+    Here, `N` is the total number of processes, `np` is the number in the `p` direction (Hermite polynomials), `nky` the number in the poloidal wavenumbers, and `nz` the number in the parallel planes. The relation `N = np x nky x nz` must be satisfied; the options not given are 1 along p and z and the rest along ky.
 
 #### Examples
-- Single-core run with parameters located in `fort_00.90`:
+- Multi-core run with 2 cores in Hermite, 4 in ky, 1 in z, reading the file `fort_00.90`:
     ```bash
-    ./gyacomo.exe 0
-    ```
-- Multi-core run with 2 cores in Hermite, 4 in ky, 1 in z, and reading the file `fort_00.90`:
-    ```bash
-    mpirun -np 8 ./gyacomo.exe 2 4 1 0
+    mpirun -np 8 ./gyacomo.exe --dp 2 --dy 4 -i fort_00.90
     ```
 - Same as above but redirecting the standard terminal output to the file `out_00.txt` and running in the background:
     ```bash
-    mpirun -np 8 ./gyacomo.exe 2 4 1 0 > out_00.txt &
+    mpirun -np 8 ./gyacomo.exe --dp 2 --dy 4 -i fort_00.90 > out_00.txt &
     ```
     You can monitor the simulation progress with:
     ```bash
@@ -46,36 +46,29 @@ touch mystop
 The code checks if such a file exists every 100 steps (this is set in the `gyacomo/src/tesend.F90` module). If it finds it, it will run the ending procedure and remove the file from the directory. 
 
 ### Checking the Output
+By default (`output_style = 'split'` in `&DIAGNOSTICS`) the code writes its output in the folder `outputs/` (`output_dir`), one small HDF5 file per quantity, Gkeyll-style:
+- `gyacomo-header_0.h5`: input parameters, grids and metric of the run (one per restart);
+- `gyacomo-hflux_x.h5`, `gyacomo-lin_gamma.h5`, ...: time series (fluxes, growth rates, profiler, ...), appended every `flush_every` samples or `flush_seconds` of wall time;
+- `gyacomo-phi_3.h5`, `gyacomo-dens_3.h5`, `gyacomo-obmp_phi_3.h5`, ...: one quantity of one 3d (or outboard-midplane 2d) frame;
+- `gyacomo-moments_2.h5`: the full moments, which are also the restart checkpoints.
+
+Every file can be read while the simulation runs. The Python helpers (`load_data.py`, `gyacomo_split.py`) read this folder as well as the old single file, and postgkyl reads the frame and series files as they are (e.g. `pgkyl outputs/gyacomo-hflux_x.h5 plot`). Set `output_style = 'single'` to get the former single `outputs_00.h5`.
+
 Once the simulation is finished, the Python script `minimal_analysis.py` provides a basic example of result analysis. If you followed the tutorial, you should be able to obtain plots by typing:
 ```bash
 python minimal_analysis.py
 ```
 
 ### Restarting a Simulation
-In the parameter file, the parameter `job2load` defines from which previous outputs the code has to continue the simulation. If `job2load=-1`, a new start is made, and the output is located in the `outputs_00.h5` file in the current directory.
+As in Gkeyll, a run is restarted from one of its moments frames with `-r`:
+```bash
+mpirun -np 8 ./gyacomo.exe --dp 2 --dy 4 -i fort_01.90 -r last > out_01.txt &
+```
+`-r last` takes the last `outputs/gyacomo-moments_<N>.h5`, `-r N` frame `N`. The restart continues the same timeline in `outputs/`: the time series go on in the same files and the frame numbers continue. Restarting from an earlier frame moves the later frames into `outputs/superseded_<jobnum>/`.
 
-If the `outputs_XX` file exists, you can continue the run by setting `job2load=X` (where `XX` is the double-digit version of the integer `X`). It's recommended to link all runs with an input file `fort_XX.90`. In any case, you can find the input file used in the simulations in `outputs_XX.h5`, located in `outputs_XX.h5/files/STDIN.00`.
+The input file of the restart (here `fort_01.90`, a copy of `fort_00.90` with e.g. a larger `tmax`) may change the parameters. `job2load` is not used with `-r`.
 
-You can use `minimal_analysis.py X` to analyze the restart. The script will here look for the `outputs_XX.h5` file.
-
-#### Example
-This is a minimal example for a restart procedure
-1. Copy the `fort_00.90` to a new `fort_01.90` input file.
-2. Adapt the parameters of `fort_01.90` (Tmax, grads, anything).
-3. **IMPORTANT:** Ensure that `fort_01.90` has `job2load = 0` (otherwise, it will restart a simulation from 0).
-4. Now you can run:
-    ```bash
-    mpirun -np 8 ./gyacomo.exe 2 4 1 1 > out_01.txt &
-    ```
-    Note the `1` input in the fourth position; the code reads `fort_01.90`. We also direct the std output to a new file out_01.txt
-5. You can monitor the run with:
-    ```bash
-    tail -f out_01.txt
-    ```
-5. Once the simulation is done (end or mystop), you can analyze the new data using:
-    ```bash
-    python minimal_analysis.py 1
-    ```
+With `output_style = 'single'` the former procedure applies: set `job2load = X` in the input file to continue from the last frame of `outputs_XX.h5` (`job2load = -1` for a new start).
 
 ### Running on Marconi
 

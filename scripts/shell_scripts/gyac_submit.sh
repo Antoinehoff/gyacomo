@@ -106,6 +106,17 @@ read np ny nz <<< $(cat $mpi_config)
 tasks=$((np * ny * nz))
 nodes=$((tasks / cores_per_node))
 
+# Restart option: a split output (output_style = 'split', the default)
+# continues from its last moments frame (-r last); the single style reads the
+# outputs_XX.h5 named by job2load (set in the params file below).
+restart_opt=""
+if [[ $((10#$simid)) -gt 0 ]]; then
+    prev_params="params_$(printf "%02d" $((10#$simid - 1))).in"
+    if ! grep -Eiq "output_style *= *['\"]single" "$prev_params" 2>/dev/null; then
+        restart_opt="-r last"
+    fi
+fi
+
 slurm_script=$(cat <<EOF
 #!/bin/bash
 #SBATCH -N $nodes
@@ -118,7 +129,7 @@ slurm_script=$(cat <<EOF
 #SBATCH -t $runtime
 #SBATCH --cpus-per-task=1
 
-srun -n $tasks --cpu-bind=cores $exe $np $ny $nz $simid
+srun -n $tasks --cpu-bind=cores $exe --dp $np --dy $ny --dz $nz -i params_${simid}.in $restart_opt
 EOF
 )
 

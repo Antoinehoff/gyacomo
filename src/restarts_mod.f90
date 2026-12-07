@@ -10,10 +10,11 @@ USE grid, ONLY: local_Na,local_Na_offset,local_np,local_np_offset,&
 USE fields,          ONLY: moments, phi, psi
 !USE time_integration
 USE prec_const,      ONLY : xp,PI, mpi_xp_c
+USE output,          ONLY : out_restart_source, out_set_restarted
 USE MPI
 IMPLICIT NONE
 
-CHARACTER(len=256), PUBLIC :: rstfile ! restart result file
+CHARACTER(len=512), PUBLIC :: rstfile ! restart result file
 INTEGER, PUBLIC            :: fidrst  ! FID for restart file
 
 PUBLIC :: load_moments!, write_restart
@@ -26,7 +27,8 @@ CONTAINS
   SUBROUTINE load_moments
     USE parallel, ONLY: comm0, rank_0, num_procs
     IMPLICIT NONE
-    CHARACTER(LEN=50) :: dset_name
+    CHARACTER(LEN=256) :: dset_name
+    LOGICAL :: legacy
     REAL(xp):: time_cp
     INTEGER :: cstep_cp, jobnum_cp
     INTEGER :: n_
@@ -47,13 +49,10 @@ CONTAINS
     REAL(xp), DIMENSION(:), ALLOCATABLE  :: z_cp_stretched
     COMPLEX(xp), DIMENSION(:,:,:,:,:,:), ALLOCATABLE :: moments_cp
     CALL cpu_time(timer_tot_1)
-    ! Checkpoint filename (must match init_outfile's naming for job2load >= 100)
-    IF(job2load .LE. 99) THEN
-      WRITE(rstfile,'(a,i2.2,a3)') 'outputs_',job2load,'.h5'
-    ELSE
-      WRITE(rstfile,'(a,i0,a3)')   'outputs_',job2load,'.h5'
-    ENDIF
-    CALL speak("Resume from "//rstfile,0)
+    ! Checkpoint file: a split moments frame (-r on the command line), or the
+    ! last 5d frame of the legacy outputs_<job2load>.h5
+    CALL out_restart_source(rstfile, dset_name, legacy)
+    CALL speak("Resume from "//TRIM(rstfile),0)
     ! Open file
 #ifdef SINGLE_PRECISION
     CALL openf(rstfile, fidrst, mode='r', mpicomm=comm0)
@@ -93,23 +92,26 @@ CONTAINS
     IF(deltap_cp .NE. deltap) &
       ERROR STOP "!! cannot change deltap in a restart, not implemented !!"
 
-    !!!! Looking for the latest set in the full moments output (5D arrays)
-    CALL getatt(fidrst,"/data/input/basic" , "start_iframe5d", n0)
-    ! Find the last results of the checkpoint file by iteration
-    n_ = n0+1
-    WRITE(dset_name, "(A, '/', i6.6)") "/data/var5d/moments", n_ ! start with moments/000001
-    DO WHILE (isdataset(fidrst, dset_name)) ! If n_ is not a file we stop the loop
-      n_ = n_ + 1
-      WRITE(dset_name, "(A, '/', i6.6)") "/data/var5d/moments", n_ ! updtate file number
-    ENDDO
-    n_ = n_ - 1 ! n_ is not a file so take the previous one n_-1
-    WRITE(dset_name, "(A, '/', i6.6)") "/data/var5d/moments", n_
+    IF (legacy) THEN
+      !!!! Looking for the latest set in the full moments output (5D arrays)
+      CALL getatt(fidrst,"/data/input/basic" , "start_iframe5d", n0)
+      ! Find the last results of the checkpoint file by iteration
+      n_ = n0+1
+      WRITE(dset_name, "(A, '/', i6.6)") "/data/var5d/moments", n_ ! start with moments/000001
+      DO WHILE (isdataset(fidrst, dset_name)) ! If n_ is not a file we stop the loop
+        n_ = n_ + 1
+        WRITE(dset_name, "(A, '/', i6.6)") "/data/var5d/moments", n_ ! updtate file number
+      ENDDO
+      n_ = n_ - 1 ! n_ is not a file so take the previous one n_-1
+      WRITE(dset_name, "(A, '/', i6.6)") "/data/var5d/moments", n_
+    ENDIF
     ! Read time dependent attributes to continue simulation
     CALL getatt(fidrst, dset_name,  'cstep', cstep_cp)
     CALL getatt(fidrst, dset_name,   'time', time_cp)
     CALL getatt(fidrst, dset_name, 'jobnum', jobnum_cp)
     ! Set the cstep, step, time and iframnd variables in basic from the checkpoint
     CALL set_basic_cp(cstep_cp,time_cp,jobnum_cp)
+    CALL out_set_restarted(.TRUE.)
     CALL speak('.. restart from t = '//str(time),1)
     ! Read state of system from checkpoint file.
     CALL closef(fidrst) ! the collective handle; rank 0 reopens the file alone
