@@ -1,10 +1,14 @@
-&BASIC
-  nrun       = 99999999 ! number of time step to perform
-  dt         = 0.00025     ! time step (not adaptive)
-  tmax       = 0.5       ! maximal time [c_s/R]
-  maxruntime = 72000    ! maximal wallclock runtime [sec]
-  job2load   = -1       ! index of the previous run to restart (-1:start a new run)
-  VERBOSE_LVL= -1
+&TIME_STEPPING
+  t_end              = 0.5
+  num_frames         = 100
+  write_3d_frequency = 1.0
+  write_2d_frequency = 0.
+  write_5d_frequency = 0.0005   ! 5d moments = restart checkpoints (the last state is always saved)
+  int_diag_calc_num  = 50   ! time-series samples
+  print_frequency    = 0.5   ! terminal lines per frame (as before: one per sample)
+  time_stepper       = 'RK3'
+  dt                 = 0.00025   ! fixed step (remove for the adaptive step)
+  max_runtime        = 72000
 /
 &GRID
   pmax   = 0            ! maximal degree of the Hermite basis (parallel velocity)
@@ -33,11 +37,7 @@
   Npol   = 1.0          ! set the length of the z domain (-pi N_pol < z < pi N_pol)
 /
 &DIAGNOSTICS
-  dtsave_0d = 0.01      ! period of 0D diagnostics (time traces)
-  dtsave_1d = -1        ! period of 1D diagnostics (nothing)
-  dtsave_2d = -1        ! period of 2D diagnostics (nothing)
-  dtsave_3d = 0.005     ! period of 3D diagnostics (phi, Aparallel, fluid moments etc.)
-  dtsave_5d = 10        ! period of 5D diagnostics (full set of GMs)
+  VERBOSE_LVL = -1
 /
 &MODEL
   LINEARITY = 'nonlinear' ! set if we solve the linear or nonlinear problem
@@ -63,17 +63,17 @@
   nonlinear_closure='anti_laguerre_aliasing' ! set the truncation of the Laguerre convolution (truncation,full_sum,anti_laguerre_aliasing,anti_laguerre_aliasing_sym; only full_sum, anti_laguerre_aliasing_sym and truncation with nmax>=0 conserve the Laguerre free energy)
   nmax = -1             ! set the maximal degree in the truncation of the Laguerre convolution (experimental)
 /
-&SPECIES ! Defines the species a (out of Na species)
- name_ = 'ions' ! name of the species a
+&SPECIES
+ name_ = 'ion' ! name of the species a
  tau_  = 1.0    ! temperature (Ta/Te)
  sigma_= 1.0    ! sqrt mass ratio (sqrt(ma/mi))
  q_    = 1.0    ! charge (qa/e)
  k_N_  = 0.0    ! density background gradient, grad ln N (omn in GENE)
  k_T_  = 0.0    ! temperature background gradient, grad ln T (omT in GENE)
 /
-&SPECIES ! defines electrons (if not, use ADIAB_E = true)
+&SPECIES
  ! electrons
- name_ = 'electrons'
+ name_ = 'elc'
  tau_  = 1.0
  sigma_= 0.075
  q_    =-1.0
@@ -87,7 +87,4 @@
 &INITIAL
   INIT_OPT         = 'ricci' ! initilization of the system ('phi' put noise in electrostatic, 'blob' is like 'ppj' in GENE)
   init_amp         = 100
-/
-&TIME_INTEGRATION
-  numerical_scheme = 'RK3' ! numerical scheme for time integration (RK2,3,4 etc.)
 /

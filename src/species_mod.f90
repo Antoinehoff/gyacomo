@@ -11,6 +11,15 @@ MODULE species
   REAL(xp)          :: k_N_                ! density drive (L_ref/L_Ni)
   REAL(xp)          :: k_T_                ! temperature drive (L_ref/L_Ti)
   REAL(xp)          :: mu_                 ! species-wise hyperdiffusion (not tested)
+  CHARACTER(len=32) :: diag_moments_(32)   ! gk moments written for this species (Gkeyll names)
+  !! The gk moments a species can write (Gkeyll's names, gkyl_mom_type.h), and
+  !! the default set when &SPECIES gives no diag_moments
+  CHARACTER(len=32), PARAMETER, PUBLIC :: GK_MOMENTS(15) = [CHARACTER(len=32) :: &
+    'M0', 'M1', 'M2par', 'M2perp', 'M2', 'M3par', 'M3perp', 'M3', &
+    'M0M1M2', 'M0M1M2M3', 'M0M1M2parM2perp', 'M0M1M2parM2perpM3parM3perp', &
+    'MaxwellianMoments', 'BiMaxwellianMoments', 'HamiltonianMoments']
+  CHARACTER(len=32), PARAMETER :: DEFAULT_DIAG_MOMENTS(8) = [CHARACTER(len=32) :: &
+    'M0', 'M1', 'M2par', 'M2perp', 'M2', 'M3par', 'M3perp', 'M3']
   !! Arrays to store all species features
   CHARACTER(len=32),&
             ALLOCATABLE, DIMENSION(:),  PUBLIC, PROTECTED :: name               ! name of the species
@@ -21,6 +30,9 @@ MODULE species
   REAL(xp), ALLOCATABLE, DIMENSION(:),  PUBLIC, PROTECTED :: k_T                ! temperature drive (L_ref/L_Ti)
   REAL(xp), ALLOCATABLE, DIMENSION(:,:),PUBLIC, PROTECTED :: nu_ab              ! Collision frequency tensor
   REAL(xp), ALLOCATABLE, DIMENSION(:),  PUBLIC, PROTECTED :: mu                 ! Hyperdiffusion
+  CHARACTER(len=32),&
+            ALLOCATABLE, DIMENSION(:,:),PUBLIC, PROTECTED :: diag_moments       ! (32,Na) gk moments to write
+  INTEGER,  ALLOCATABLE, DIMENSION(:),  PUBLIC, PROTECTED :: num_diag_moments   ! how many, per species
   !! Auxiliary variables to store precomputation
   REAL(xp), ALLOCATABLE, DIMENSION(:),PUBLIC, PROTECTED :: tau_q              ! factor of the magnetic moment coupling
   REAL(xp), ALLOCATABLE, DIMENSION(:),PUBLIC, PROTECTED :: q_tau              ! charge/temp ratio
@@ -45,14 +57,15 @@ CONTAINS
     INTEGER :: ia,ib
     ! expected namelist in the input file
     NAMELIST /SPECIES/ &
-      name_, tau_, sigma_, q_, k_N_, k_T_, mu_
+      name_, tau_, sigma_, q_, k_N_, k_T_, mu_, diag_moments_
     ! allocate the arrays of species parameters
     CALL species_allocate
     ! loop over the species namelists in the input file
     Ptot = 0._xp
     DO ia = 1,Na
       ! default parameters
-      name_  = 'ions'
+      name_  = 'ion'
+      diag_moments_ = ''
       tau_   = 1._xp
       sigma_ = 1._xp
       q_     = 1._xp
@@ -70,6 +83,7 @@ CONTAINS
       k_T(ia)                = k_T_
       tau_q(ia)              = tau_/q_
       mu(ia)                 = mu_
+      CALL set_diag_moments(ia)
       ! precompute factors
       q_tau(ia)              = q_/tau_
       sqrtTau_q(ia)          = sqrt(tau_)/q_
@@ -82,7 +96,7 @@ CONTAINS
       Ptot = Ptot + tau(ia)*(k_N(ia) + k_T(ia))
       ! We remove the adiabatic electron flag if electrons are included
       SELECT CASE (name_)
-      CASE ('electrons','e','electron')
+      CASE ('elc','electrons','e','electron')
         ADIAB_E = .FALSE.
       CASE ('ions','i','ion')
         ADIAB_I = .FALSE.
@@ -98,7 +112,7 @@ CONTAINS
           !! We use the ion-ion collision as normalization with definition
           !   nu_ii = 4 sqrt(pi)/3 q^4 n_i0 ln(Lambda)/(c_s T_i^(3/2) m_i^(1/2))
           SELECT CASE (name(ia))
-          CASE ('electrons','e','electron') ! e-e and e-i collision
+          CASE ('elc','electrons','e','electron') ! e-e and e-i collision
             nu_ab(ia,ib) = nu/sigma(ia) * (tau(ia))**(3._xp/2._xp)  ! (where already multiplied by 0.532)
           CASE ('ions','ion','i') ! i-e and i-i collision
             nu_ab(ia,ib) = nu
@@ -114,6 +128,31 @@ CONTAINS
     ! nu_i            = nu ! ion-ion collision frequ.
     ! nu_ee           = nu_e ! e-e coll. frequ.
     ! nu_ie           = nu_i ! i-e coll. frequ.
+  CONTAINS
+    !> The gk moments of species ia: the ones &SPECIES lists in diag_moments
+    !! (Gkeyll's names), or DEFAULT_DIAG_MOMENTS if it lists none.
+    SUBROUTINE set_diag_moments(ia)
+      INTEGER, INTENT(IN) :: ia
+      INTEGER :: k, n
+      n = 0
+      DO k = 1, SIZE(diag_moments_)
+        IF (LEN_TRIM(diag_moments_(k)) .EQ. 0) CYCLE
+        IF (.NOT. ANY(GK_MOMENTS .EQ. diag_moments_(k))) THEN
+          WRITE(*,'(A)') ' >> ERROR << unknown diag_moments entry '''//TRIM(diag_moments_(k))// &
+                         ''' for species '//TRIM(name_)//'; valid names:'
+          WRITE(*,'(4X,15(A,1X))') (TRIM(GK_MOMENTS(n)), n = 1, SIZE(GK_MOMENTS))
+          ERROR STOP 'unknown gk moment in &SPECIES diag_moments'
+        ENDIF
+        IF (ANY(diag_moments(1:n,ia) .EQ. diag_moments_(k))) CYCLE   ! listed twice
+        n = n + 1
+        diag_moments(n,ia) = diag_moments_(k)
+      ENDDO
+      IF (n .EQ. 0) THEN
+        n = SIZE(DEFAULT_DIAG_MOMENTS)
+        diag_moments(1:n,ia) = DEFAULT_DIAG_MOMENTS
+      ENDIF
+      num_diag_moments(ia) = n
+    END SUBROUTINE set_diag_moments
   END SUBROUTINE species_readinputs
 
 
@@ -135,6 +174,7 @@ CONTAINS
       CALL attach(fid, TRIM(str),      "k_N",  k_N(ia))
       CALL attach(fid, TRIM(str),      "k_T",  k_T(ia))
       CALL attach(fid, TRIM(str),       "mu",   mu(ia))
+      CALL attach(fid, TRIM(str), "diag_moments", join_moments(ia))
     ENDDO
   END SUBROUTINE species_outputinputs
 
@@ -150,6 +190,9 @@ CONTAINS
       ALLOCATE(               k_N(Na))
       ALLOCATE(               k_T(Na))
       ALLOCATE(                mu(Na))
+      ALLOCATE(diag_moments(SIZE(diag_moments_),Na))
+      ALLOCATE(  num_diag_moments(Na))
+      diag_moments = ''
       ALLOCATE(             tau_q(Na))
       ALLOCATE(             q_tau(Na))
       ALLOCATE(         sqrtTau_q(Na))
@@ -160,5 +203,17 @@ CONTAINS
       ALLOCATE(q_o_sqrt_tau_sigma(Na))
       ALLOCATE(  sqrt_tau_o_sigma(Na))
   END SUBROUTINE species_allocate
+
+  !> diag_moments of species ia as one comma-separated string
+  FUNCTION join_moments(ia) RESULT(s)
+    INTEGER, INTENT(IN) :: ia
+    CHARACTER(len=1024) :: s
+    INTEGER :: k
+    s = ''
+    DO k = 1, num_diag_moments(ia)
+      IF (k .GT. 1) s = TRIM(s)//','
+      s = TRIM(s)//TRIM(diag_moments(k,ia))
+    ENDDO
+  END FUNCTION join_moments
 
 END MODULE species

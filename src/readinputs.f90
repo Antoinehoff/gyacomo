@@ -1,4 +1,5 @@
 SUBROUTINE readinputs
+  USE basic,            ONLY: basic_readinputs
   ! Additional data specific for a new run
   USE closure,          ONLY: closure_readinputs
   USE collision,        ONLY: collision_readinputs
@@ -21,6 +22,10 @@ SUBROUTINE readinputs
   ! The input file must be in the same order as the following read routines commands (eg spacegrid then output then model)
 
   ! Load grid data from input file
+  ! TIME_STEPPING first (it is read with a rewind, so its place in the file
+  ! does not matter; the convention is at the top)
+  CALL basic_readinputs
+
   CALL grid_readinputs
 
   ! Load geometry parameters

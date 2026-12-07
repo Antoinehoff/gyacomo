@@ -28,7 +28,6 @@ CONTAINS
     USE parallel,         ONLY: manual_3D_bcast
     USE model,            ONLY: ADIAB_E, ADIAB_I, q_i, tau_i
     use species,          ONLY: q
-    USE processing,       ONLY: compute_density
     USE geometry,         ONLY: iInt_Jacobian, Jacobian
     IMPLICIT NONE
 

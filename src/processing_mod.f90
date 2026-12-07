@@ -12,8 +12,7 @@ MODULE processing
       kroneck_p0, kroneck_p1
    USE fields,           ONLY: moments, phi, psi, dBpar
    USE array,            ONLY : kernel, kernel_dB, nadiab_moments, &
-      ddz_napj, ddzND_Napj, interp_napj,&
-      dens, upar, uper, Tpar, Tper, temp
+      ddz_napj, ddzND_Napj, interp_napj, gk_moms
    USE geometry,         ONLY: Jacobian, iInt_Jacobian, hatB, dlnBdz
    USE time_integration, ONLY: moment_tlevel
    USE calculus,         ONLY: simpson_rule_z, grad_z, grad_z_5D, grad_z2, grad_z4, grad_z4_5D, grad_z2_5D, interp_z
@@ -33,8 +32,10 @@ MODULE processing
    COMPLEX(xp), ALLOCATABLE, DIMENSION(:,:,:,:,:,:) :: cdz_scaled ! nadiab_moments/sqrt(hatB), collocated fast path
    PUBLIC :: init_process
    PUBLIC :: compute_nadiab_moments, compute_gradients_z, compute_interp_z
-   PUBLIC :: compute_density, compute_upar, compute_uperp
-   PUBLIC :: compute_Tpar, compute_Tperp, compute_fluid_moments
+   PUBLIC :: compute_gk_moments
+   !> Components of gk_moms(ia, :, ky, kx, z): Gkeyll's gk moments of species ia
+   INTEGER, PARAMETER, PUBLIC :: GKM_M0 = 1, GKM_M1 = 2, GKM_M2PAR = 3, GKM_M2PERP = 4, &
+                                 GKM_M3PAR = 5, GKM_M3PERP = 6, GKM_N = 6
    PUBLIC :: compute_radial_transport
    PUBLIC :: compute_radial_heatflux
    PUBLIC :: compute_Napjz_spectrum
@@ -514,143 +515,101 @@ CONTAINS
    END SUBROUTINE compute_Napjz_spectrum
 
 !_____________________________________________________________________________!
-!!!!! FLUID MOMENTS COMPUTATIONS !!!!!
-! Compute the 2D particle density for electron and ions (sum over Laguerre)
-   SUBROUTINE compute_density
-   IMPLICIT NONE
-   COMPLEX(xp) :: dens_
-   INTEGER :: ia, iz, iky, ikx, ij
-   DO ia=1,local_na
-   IF ( CONTAINSp0 ) THEN
-   ! Loop to compute dens_i = sum_j kernel_j Ni0j at each k
-   DO iz = 1,local_nz
-   DO iky = 1,local_nky
-   DO ikx = 1,local_nkx
-      dens_ = 0._xp
-      DO ij = 1, local_nj
-         dens_ = dens_ + kernel(ia,ij+ngj_o2,iky,ikx,iz+ngz_o2,ieven) * moments(ia,ip0,ij+ngj_o2,iky,ikx,iz+ngz_o2,moment_tlevel)
-      ENDDO
-      dens(ia,iky,ikx,iz) = dens_
-   ENDDO
-   ENDDO
-   ENDDO
-   ENDIF
-   ENDDO
-   END SUBROUTINE compute_density
-
-! Compute the 2D particle fluid perp velocity for electron and ions (sum over Laguerre)
-   SUBROUTINE compute_uperp
+!!!!! GYROKINETIC MOMENTS (Gkeyll's gk moments) !!!!!
+! Moments of the gyrocenter distribution f of each species, as the gk moments
+! of Gkeyll (gyrokinetic/zero/gkyl_mom_gyrokinetic_priv.h): integrals over
+! velocity space at the gyrocenter position, without gyroaverage, here the
+! Fourier coefficients of the fluctuation. In the normalised Hermite-Laguerre
+! basis, with v = v_th,a/c_s = sqrt(tau_a)/sigma_a (v_par He_p = v (sqrt(p+1)
+! He_p+1 + sqrt(p) He_p-1)) and x = mu B/T_a = L_0 - L_1,
+!   M0     = int f                = N^00
+!   M1     = int v_par f          = v   N^10
+!   M2par  = int v_par^2 f        = v^2 (sqrt2 N^20 + N^00)
+!   M2perp = int 2 mu B/m f       = 2 v^2 (N^00 - N^01)
+!   M3par  = int v_par^3 f        = v^3 (sqrt6 N^30 + 3 N^10)
+!   M3perp = int v_par 2 mu B/m f = 2 v^3 (N^10 - N^11)
+! (M2 = M2par + M2perp, M3 = M3par + M3perp). The evolved N^1j are the
+! moments of g = f + q v_par <A_par> F_M/T: those of f are
+! N^1j - q/(sqrt(tau) sigma) K_j psi (as in compute_nadiab_moments).
+! Each rank adds the p it holds (interior points only) and the sum over the p
+! ranks is put on p rank 0, from where the diagnostics gather.
+   SUBROUTINE compute_gk_moments
+      USE grid,     ONLY: ij1
+      USE parallel, ONLY: num_procs_p, rank_p, comm_p
+      USE prec_const, ONLY: mpi_xp_c
       IMPLICIT NONE
-      COMPLEX(xp) :: uperp_
-      INTEGER :: ia, iz, iky, ikx, ij
-      DO ia=1,local_na
-      IF ( CONTAINSp0 ) THEN
-      DO iz = 1,local_nz
-      DO iky = 1,local_nky
-      DO ikx = 1,local_nkx
-      uperp_ = 0._xp
-      DO ij = 1, local_nj
-         uperp_ = uperp_ + kernel(ia,ij+ngj_o2,iky,ikx,iz+ngz_o2,ieven) *&
-            0.5_xp*(moments(ia,ip0,ij+ngj_o2,iky,ikx,iz+ngz_o2,moment_tlevel)&
-                     -moments(ia,ip0,ij-1+ngj_o2,iky,ikx,iz+ngz_o2,moment_tlevel))
-      ENDDO
-      uper(ia,iky,ikx,iz) = uperp_
-      ENDDO
-      ENDDO
-      ENDDO
-      ENDIF
-      ENDDO
-   END SUBROUTINE compute_uperp
-
-! Compute the 2D particle fluid par velocity for electron and ions (sum over Laguerre)
-   SUBROUTINE compute_upar
-      IMPLICIT NONE
-      INTEGER :: ia, iz, iky, ikx, ij
-      COMPLEX(xp) :: upar_
-      DO ia=1,local_na
-      IF ( CONTAINSp1 ) THEN
-      DO iz = 1,local_nz
-      DO iky = 1,local_nky
-      DO ikx = 1,local_nkx
-         upar_ = 0._xp
-         DO ij = 1, local_nj
-            upar_ = upar_ + kernel(ia,ij+ngj_o2,iky,ikx,iz+ngz_o2,iodd)*moments(ia,ip1,ij+ngj_o2,iky,ikx,iz+ngz_o2,moment_tlevel)
+      INTEGER     :: ia, ip, iz, izi, iky, ikx, ierr
+      REAL(xp)    :: v, v2, v3
+      COMPLEX(xp) :: n0, n1, f0, f1
+      gk_moms = 0._xp
+      DO ia = 1,local_na
+         v = sqrt_tau_o_sigma(ia); v2 = v*v; v3 = v2*v
+         DO ip = 1+ngp_o2, local_np+ngp_o2
+            SELECT CASE (parray(ip))
+            CASE (0)
+               DO iz = 1,local_nz
+               izi = iz + ngz_o2
+               DO ikx = 1,local_nkx
+               DO iky = 1,local_nky
+                  n0 = moments(ia,ip,ij0,iky,ikx,izi,moment_tlevel)
+                  n1 = 0._xp
+                  IF (jmax .GE. 1) n1 = moments(ia,ip,ij1,iky,ikx,izi,moment_tlevel)
+                  gk_moms(ia,GKM_M0,    iky,ikx,iz) = gk_moms(ia,GKM_M0,    iky,ikx,iz) + n0
+                  gk_moms(ia,GKM_M2PAR, iky,ikx,iz) = gk_moms(ia,GKM_M2PAR, iky,ikx,iz) + v2*n0
+                  gk_moms(ia,GKM_M2PERP,iky,ikx,iz) = gk_moms(ia,GKM_M2PERP,iky,ikx,iz) + 2._xp*v2*(n0 - n1)
+               ENDDO
+               ENDDO
+               ENDDO
+            CASE (1)
+               DO iz = 1,local_nz
+               izi = iz + ngz_o2
+               DO ikx = 1,local_nkx
+               DO iky = 1,local_nky
+                  f0 = moments(ia,ip,ij0,iky,ikx,izi,moment_tlevel)
+                  f1 = 0._xp
+                  IF (jmax .GE. 1) f1 = moments(ia,ip,ij1,iky,ikx,izi,moment_tlevel)
+                  IF (EM) THEN ! moments of f, not of g
+                     f0 = f0 - q_o_sqrt_tau_sigma(ia)*kernel(ia,ij0,iky,ikx,izi,iodd)*psi(iky,ikx,izi)
+                     IF (jmax .GE. 1) &
+                     f1 = f1 - q_o_sqrt_tau_sigma(ia)*kernel(ia,ij1,iky,ikx,izi,iodd)*psi(iky,ikx,izi)
+                  ENDIF
+                  gk_moms(ia,GKM_M1,    iky,ikx,iz) = gk_moms(ia,GKM_M1,    iky,ikx,iz) + v*f0
+                  gk_moms(ia,GKM_M3PAR, iky,ikx,iz) = gk_moms(ia,GKM_M3PAR, iky,ikx,iz) + 3._xp*v3*f0
+                  gk_moms(ia,GKM_M3PERP,iky,ikx,iz) = gk_moms(ia,GKM_M3PERP,iky,ikx,iz) + 2._xp*v3*(f0 - f1)
+               ENDDO
+               ENDDO
+               ENDDO
+            CASE (2)
+               DO iz = 1,local_nz
+               izi = iz + ngz_o2
+               DO ikx = 1,local_nkx
+               DO iky = 1,local_nky
+                  gk_moms(ia,GKM_M2PAR,iky,ikx,iz) = gk_moms(ia,GKM_M2PAR,iky,ikx,iz) &
+                     + v2*SQRT2*moments(ia,ip,ij0,iky,ikx,izi,moment_tlevel)
+               ENDDO
+               ENDDO
+               ENDDO
+            CASE (3)
+               DO iz = 1,local_nz
+               izi = iz + ngz_o2
+               DO ikx = 1,local_nkx
+               DO iky = 1,local_nky
+                  gk_moms(ia,GKM_M3PAR,iky,ikx,iz) = gk_moms(ia,GKM_M3PAR,iky,ikx,iz) &
+                     + v3*SQRT(6._xp)*moments(ia,ip,ij0,iky,ikx,izi,moment_tlevel)
+               ENDDO
+               ENDDO
+               ENDDO
+            END SELECT
          ENDDO
-         upar(ia,iky,ikx,iz) = upar_
       ENDDO
-      ENDDO
-      ENDDO
+      ! sum over the p ranks, on p rank 0
+      IF (num_procs_p .GT. 1) THEN
+         IF (rank_p .EQ. 0) THEN
+            CALL MPI_REDUCE(MPI_IN_PLACE, gk_moms, SIZE(gk_moms), mpi_xp_c, MPI_SUM, 0, comm_p, ierr)
+         ELSE
+            CALL MPI_REDUCE(gk_moms, gk_moms, SIZE(gk_moms), mpi_xp_c, MPI_SUM, 0, comm_p, ierr)
+         ENDIF
       ENDIF
-      ENDDO
-   END SUBROUTINE compute_upar
-
-! Compute the 2D particle temperature for electron and ions (sum over Laguerre)
-   SUBROUTINE compute_tperp
-      USE time_integration, ONLY : moment_tlevel
-      IMPLICIT NONE
-      REAL(xp)    :: j_xp
-      COMPLEX(xp) :: Tperp_
-      INTEGER     :: ia, iz, iky, ikx, ij
-      DO ia=1,local_na
-      IF ( CONTAINSp0 .AND. CONTAINSp2 ) THEN
-      ! Loop to compute T = 1/3*(Tpar + 2Tperp)
-      DO iz = 1,local_nz
-      DO iky = 1,local_nky
-      DO ikx = 1,local_nkx
-      Tperp_ = 0._xp
-      DO ij = 1, local_nj
-         j_xp = jarray(ij+ngj_o2)
-         Tperp_ = Tperp_ + kernel(ia,ij+ngj_o2,iky,ikx,iz+ngz_o2,ieven)*&
-            ((2_xp*j_xp+1)*moments(ia,ip0,ij  +ngj_o2,iky,ikx,iz+ngz_o2,moment_tlevel)&
-                     -j_xp*moments(ia,ip0,ij-1+ngj_o2,iky,ikx,iz+ngz_o2,moment_tlevel)&
-                  -(j_xp+1)*moments(ia,ip0,ij+1+ngj_o2,iky,ikx,iz+ngz_o2,moment_tlevel))
-      ENDDO
-      Tper(ia,iky,ikx,iz) = Tperp_
-      ENDDO
-      ENDDO
-      ENDDO
-      ENDIF
-      ENDDO
-   END SUBROUTINE compute_Tperp
-
-! Compute the 2D particle temperature for electron and ions (sum over Laguerre)
-   SUBROUTINE compute_Tpar
-      USE time_integration, ONLY : moment_tlevel
-      IMPLICIT NONE
-      REAL(xp)    :: j_xp
-      COMPLEX(xp) :: Tpar_
-      INTEGER     :: ia, iz, iky, ikx, ij
-      DO ia=1,local_na
-      IF ( CONTAINSp0 .AND. CONTAINSp0 ) THEN
-      ! Loop to compute T = 1/3*(Tpar + 2Tperp)
-      DO iz = 1,local_nz
-      DO iky = 1,local_nky
-      DO ikx = 1,local_nkx
-      Tpar_ = 0._xp
-      DO ij = 1, local_nj
-         j_xp = REAL(ij-1,xp)
-         Tpar_  = Tpar_ + kernel(ia,ij+ngj_o2,iky,ikx,iz+ngz_o2,ieven)*&
-            (SQRT2 * moments(ia,ip2,ij+ngj_o2,iky,ikx,iz+ngz_o2,moment_tlevel) &
-                     + moments(ia,ip0,ij+ngj_o2,iky,ikx,iz+ngz_o2,moment_tlevel))
-      ENDDO
-      Tpar(ia,iky,ikx,iz) = Tpar_
-      ENDDO
-      ENDDO
-      ENDDO
-      ENDIF
-      ENDDO
-   END SUBROUTINE compute_Tpar
-
-! Compute the 2D particle fluid moments for electron and ions (sum over Laguerre)
-   SUBROUTINE compute_fluid_moments
-      IMPLICIT NONE
-      CALL compute_density
-      CALL compute_upar
-      CALL compute_uperp
-      CALL compute_Tpar
-      CALL compute_Tperp
-      ! Temperature
-      temp = (Tpar - 2._xp * Tper)/3._xp - dens
-   END SUBROUTINE compute_fluid_moments
+   END SUBROUTINE compute_gk_moments
 
 END MODULE processing

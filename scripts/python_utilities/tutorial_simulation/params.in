@@ -1,9 +1,14 @@
-&BASIC
-  nrun            = 99999999        ! number of time steps to perform
-  dt              = 0.0005          ! time step (not adaptive)
-  tmax            = 15              ! maximal time [c_s/R]
-  maxruntime      = 72000           ! maximal wallclock runtime [sec]
-  job2load        = -1              ! index of previous run to restart (-1:new)
+&TIME_STEPPING
+  t_end              = 15
+  num_frames         = 300
+  write_3d_frequency = 1.0
+  write_2d_frequency = 0.
+  write_5d_frequency = 0.025   ! 5d moments = restart checkpoints (the last state is always saved)
+  int_diag_calc_num  = 300   ! time-series samples
+  print_frequency    = 1.0   ! terminal lines per frame (as before: one per sample)
+  time_stepper       = 'RK4'
+  dt                 = 0.0005   ! fixed step (remove for the adaptive step)
+  max_runtime        = 72000
 /
 &GRID
   pmax            = 4               ! maximal degree of Hermite basis (parallel velocity)
@@ -34,11 +39,6 @@
 /
 &DIAGNOSTICS
   write_doubleprecision = .t.             ! 
-  dtsave_0d       = 0.05            ! 
-  dtsave_1d       = -1              ! 
-  dtsave_2d       = -1              ! 
-  dtsave_3d       = 0.05            ! 
-  dtsave_5d       = 2               ! 
 /
 &MODEL
   LINEARITY       = 'linear'        ! 
@@ -61,7 +61,7 @@
   nmax            = -1              ! 
 /
 &SPECIES
- name_ = 'ions'
+ name_ = 'ion'
  tau_ = 1
  sigma_ = 1
  q_ = 1
@@ -69,7 +69,7 @@
  k_T_ = 9
 /
 &SPECIES
- name_ = 'electrons'
+ name_ = 'elc'
  tau_ = 1
  sigma_ = 0.023338
  q_ = -1
@@ -82,9 +82,6 @@
 /
 &INITIAL
   INIT_OPT        = 'blob'          ! 
-/
-&TIME_INTEGRATION
-  numerical_scheme = 'RK4'           ! 
 /
 &UNITS
   n_ref           = 5               ! 

@@ -1,9 +1,14 @@
-&BASIC
-  nrun       = 99999999
-  dt         = 0.05
-  tmax       = 1250
-  maxruntime = 72000
-  job2load   = 2
+&TIME_STEPPING
+  t_end              = 1250
+  num_frames         = 1250
+  write_3d_frequency = 1.0
+  write_2d_frequency = 0.
+  write_5d_frequency = 0.1   ! 5d moments = restart checkpoints (the last state is always saved)
+  int_diag_calc_num  = 1250   ! time-series samples
+  print_frequency    = 1.0   ! terminal lines per frame (as before: one per sample)
+  time_stepper       = 'RK4'
+  dt                 = 0.05   ! fixed step (remove for the adaptive step)
+  max_runtime        = 72000
 /
 &GRID
   pmax   = 2
@@ -20,20 +25,7 @@
   geom   = 'z-pinch'
 /
 &DIAGNOSTICS
-  dtsave_0d = 1
-  dtsave_1d = -1
-  dtsave_2d = -1
-  dtsave_3d = 1
-  dtsave_5d = 10
   write_doubleprecision = .f.
-  write_gamma = .t.
-  write_hf    = .t.
-  write_phi   = .t.
-  write_Na00  = .t.
-  write_Napj  = .t.
-  write_dens  = .t.
-  write_fvel  = .t.
-  write_temp  = .t.
 /
 &MODEL
   LINEARITY = 'nonlinear'
@@ -55,7 +47,7 @@
 /
 &SPECIES
  ! ions
- name_ = 'ions'
+ name_ = 'ion'
  tau_  = 0.001
  sigma_= 1.0
  q_    = 1.0
@@ -64,7 +56,7 @@
 /
 &SPECIES
  ! electrons
- name_ = 'electrons'
+ name_ = 'elc'
  tau_  = 1.0
  sigma_= 0.023338
  q_    =-1.0
@@ -83,7 +75,4 @@
   init_background  = 0.0
   init_noiselvl    = 0.005
   iseed            = 42
-/
-&TIME_INTEGRATION
-  numerical_scheme = 'RK4'
 /

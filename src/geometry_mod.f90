@@ -66,6 +66,11 @@ implicit none
   ! Metric (local arrays)
   REAL(xp),    PUBLIC, DIMENSION(:,:), ALLOCATABLE :: gxx, gxy, gxz, gyy, gyz, gzz ! dimensions: z, odd/even p
   REAL(xp),    PUBLIC, DIMENSION(:,:), ALLOCATABLE :: dxdr, dxdZ, Rc, phic, Zc
+  ! Output only (field-line map, see the geometry file of the split output):
+  ! e_x = d(R,Z)/dx at fixed (y,z) in the units of hatR, hatZ, and whether the
+  ! map of the flux tube to (R,Z,phi) is known for this geometry
+  REAL(xp),    PUBLIC, DIMENSION(:,:), ALLOCATABLE :: dRdx_fl, dZdx_fl
+  LOGICAL,     PUBLIC, PROTECTED :: fieldline_map_ok = .FALSE.
   ! derivatives of magnetic field strength
   REAL(xp),    PUBLIC, DIMENSION(:,:), ALLOCATABLE :: dBdx, dBdy, dBdz, dlnBdz
   ! Relative magnetic field strength
@@ -195,7 +200,8 @@ CONTAINS
           call set_miller_parameters(kappa,s_kappa,delta,s_delta,zeta,s_zeta,theta1,theta2)
           call get_miller(geom,eps,major_R,major_Z,q0,shear,FLOOR(Npol),alpha_MHD,edge_opt,&
                           C_y,C_xy,Cyq0_x0,xpdx_pm_geom,gxx,gxy,gxz,gyy,gyz,gzz,&
-                          dBdx,dBdy,dBdz,hatB,jacobian,hatR,hatZ,dxdR,dxdZ)
+                          dBdx,dBdy,dBdz,hatB,jacobian,hatR,hatZ,dxdR,dxdZ,dRdx_fl,dZdx_fl)
+          fieldline_map_ok = .TRUE.
         CASE('circular','circ')
           CALL speak('Circular geometry',2)
           IF(FLOOR(Npol) .NE. CEILING(Npol)) ERROR STOP "ERROR STOP: Npol must be integer for circular geometry"
@@ -312,6 +318,9 @@ CONTAINS
     ! Poloidal plane coordinates
       hatR(iz,eo) = 1._xp + eps*COS(z)
       hatZ(iz,eo) = eps*SIN(z)
+      ! (output only) concentric circles: x is the minor radius at fixed z
+      dRdx_fl(iz,eo) = COS(z)
+      dZdx_fl(iz,eo) = SIN(z)
 
     ! toroidal coordinates
       Rc  (iz,eo) = hatR(iz,eo)
@@ -334,6 +343,7 @@ CONTAINS
 
    ENDDO
   ENDDO
+  fieldline_map_ok = .TRUE.
   END SUBROUTINE eval_salpha_geometry
   !
   !--------------------------------------------------------------------------------
@@ -610,6 +620,8 @@ END SUBROUTINE set_ikx_zBC_map
        ALLOCATE(         Zc(local_nz+ngz,nzgrid))
        ALLOCATE(       dxdR(local_nz+ngz,nzgrid))
        ALLOCATE(       dxdZ(local_nz+ngz,nzgrid))
+       ALLOCATE(    dRdx_fl(local_nz+ngz,nzgrid)); dRdx_fl = 0._xp
+       ALLOCATE(    dZdx_fl(local_nz+ngz,nzgrid)); dZdx_fl = 0._xp
        ALLOCATE(gradz_coeff(local_nz+ngz,nzgrid))
        ALLOCATE(   zeta_arr(local_nz+ngz,nzgrid))
        ALLOCATE(  theta_arr(local_nz+ngz,nzgrid))

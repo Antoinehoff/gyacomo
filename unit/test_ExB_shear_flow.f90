@@ -86,10 +86,9 @@ PROGRAM test_ExB_shear_flow
 
   dkx = 2._xp*ACOS(-1._xp)/T_LX
   dky = 2._xp*ACOS(-1._xp)/T_LY
-  ! basic_data is not called: it would go looking for an input file on disk and
-  ! would swallow our command line argument as a file index. dt therefore keeps
-  ! the default of basic_mod, and the rate is chosen against it so that the test
-  ! stays valid if that default ever moves.
+  ! basic_data is not called (it would go looking for an input file on disk):
+  ! the rate is chosen against the default dt of basic_mod, which the deck
+  ! below gives again as the fixed step of TIME_STEPPING.
   IF (shearing) THEN
     rate = T_SHIFT_PER_STEP*dkx/(dky*dt)
   ELSE
@@ -421,7 +420,7 @@ CONTAINS
     WRITE(lu_in,'(A)')       '  nmax = -1'
     WRITE(lu_in,'(A)')       '/'
     WRITE(lu_in,'(A)')       '&SPECIES'
-    WRITE(lu_in,'(A)')       "  name_  = 'ions'"
+    WRITE(lu_in,'(A)')       "  name_  = 'ion'"
     WRITE(lu_in,'(A)')       '  tau_   = 1.0'
     WRITE(lu_in,'(A)')       '  sigma_ = 1.0'
     WRITE(lu_in,'(A)')       '  q_     = 1.0'
@@ -435,8 +434,10 @@ CONTAINS
     WRITE(lu_in,'(A)')       '&INITIAL'
     WRITE(lu_in,'(A)')       "  INIT_OPT = 'phi'"
     WRITE(lu_in,'(A)')       '/'
-    WRITE(lu_in,'(A)')       '&TIME_INTEGRATION'
-    WRITE(lu_in,'(A)')       "  numerical_scheme = 'RK4'"
+    WRITE(lu_in,'(A)')       '&TIME_STEPPING'
+    WRITE(lu_in,'(A)')       '  t_end        = 1.0'
+    WRITE(lu_in,'(A)')       '  dt           = 1.0'   ! = the default of basic_mod, which sets the rate
+    WRITE(lu_in,'(A)')       "  time_stepper = 'RK4'"
     WRITE(lu_in,'(A)')       '/'
     REWIND(lu_in)
   END SUBROUTINE write_input_deck

@@ -20,7 +20,7 @@ PROGRAM test_landau_fluid_closure
   !
   ! Single rank: the parallel closure requires num_procs_z = 1 anyway.
   USE prec_const, ONLY: xp, imagu, PI
-  USE basic,      ONLY: lu_in
+  USE basic,      ONLY: lu_in, basic_readinputs
   USE parallel,   ONLY: ppinit
   USE grid,       ONLY: total_nkx, total_nky, local_nkx, local_nky, local_na, local_np, local_nj, &
                         local_nz, ngj_o2, ngp_o2, ngz_o2, jarray, parray, kyarray, pmax, jmax, &
@@ -436,8 +436,11 @@ PROGRAM test_landau_fluid_closure
   CALL assemble_RHS(skip_nonlinear=.TRUE.)
   rhs_lf = moments_rhs(:,:,:,:,:,:,updatetlevel)
   OPEN(UNIT=lu_in, STATUS='SCRATCH', ACTION='READWRITE', FORM='FORMATTED')
-  WRITE(lu_in,'(A)') '&ADAPTIVE_DT use_adaptive_dt=.true., krylov_dim=8 /'
+  ! no dt in TIME_STEPPING: the adaptive time step is on
+  WRITE(lu_in,'(A)') "&TIME_STEPPING t_end=1.0, time_stepper='RK4' /"
+  WRITE(lu_in,'(A)') '&ADAPTIVE_DT krylov_dim=8 /'
   REWIND(lu_in)
+  CALL basic_readinputs
   CALL adaptive_dt_readinputs
   CLOSE(lu_in)
   CALL adaptive_dt_init
@@ -498,7 +501,7 @@ CONTAINS
     WRITE(lu_in,'(A)')       '  lf_perp  = .true.'
     WRITE(lu_in,'(A)')       '/'
     WRITE(lu_in,'(A)')       '&SPECIES'
-    WRITE(lu_in,'(A)')       "  name_  = 'ions'"
+    WRITE(lu_in,'(A)')       "  name_  = 'ion'"
     WRITE(lu_in,'(A)')       '  tau_   = 1.0'
     WRITE(lu_in,'(A)')       '  sigma_ = 1.0'
     WRITE(lu_in,'(A)')       '  q_     = 1.0'
@@ -512,8 +515,10 @@ CONTAINS
     WRITE(lu_in,'(A)')       '&INITIAL'
     WRITE(lu_in,'(A)')       "  INIT_OPT = 'phi'"
     WRITE(lu_in,'(A)')       '/'
-    WRITE(lu_in,'(A)')       '&TIME_INTEGRATION'
-    WRITE(lu_in,'(A)')       "  numerical_scheme = 'RK4'"
+    WRITE(lu_in,'(A)')       '&TIME_STEPPING'
+    WRITE(lu_in,'(A)')       '  t_end        = 1.0'
+    WRITE(lu_in,'(A)')       '  dt           = 0.01'
+    WRITE(lu_in,'(A)')       "  time_stepper = 'RK4'"
     WRITE(lu_in,'(A)')       '/'
     REWIND(lu_in)
   END SUBROUTINE write_input_deck

@@ -6,6 +6,7 @@ SUBROUTINE tesend
   USE parallel,      ONLY: my_id
   USE linear_growth, ONLY: LIN_GROWTH, lin_converged
   USE adaptive_dt,   ONLY: adt_stop
+  USE prec_const,    ONLY: xp
   IMPLICIT NONE
   LOGICAL :: mlend, mlexist
   REAL    :: tnow
@@ -35,8 +36,8 @@ SUBROUTINE tesend
   !________________________________________________________________________________
   !                   1b. Linear growth rates settled
   !  Placed after the NaN test so that a crash is still reported as a crash, and
-  !  before the step and time limits so that a converged eigenvalue ends the run
-  !  early, leaving tmax as the fallback. lin_converged is computed from a
+  !  before the time limits so that a converged eigenvalue ends the run
+  !  early, leaving t_end as the fallback. lin_converged is computed from a
   !  spectrum every process holds identically, so this needs no reduction.
   IF ( LIN_GROWTH .AND. lin_converged ) THEN
      nlend = .TRUE.
@@ -45,19 +46,11 @@ SUBROUTINE tesend
   END IF
 
   !________________________________________________________________________________
-  !                   2.  Test on NRUN
-  nlend = step .GE. nrun
+  !                   3.  Test on t_end
+  ! (with a tolerance: a sum of fixed steps reaches t_end up to rounding)
+  nlend = (time + 1.e-6_xp*dt) .GE. t_end
   IF ( nlend ) THEN
-     CALL speak('NRUN steps done',-99)
-     RETURN
-  END IF
-
-
-  !________________________________________________________________________________
-  !                   3.  Test on TMAX
-  nlend = time .GE. tmax
-  IF ( nlend ) THEN
-     CALL speak('TMAX reached',0)
+     CALL speak('t_end reached',0)
      RETURN
   END IF
   !
@@ -66,7 +59,7 @@ SUBROUTINE tesend
   !________________________________________________________________________________
   !                   4.  Test on run time
   CALL cpu_time(tnow)
-  mlend = (1.1*(tnow-chrono_runt%tstart)) .GT. maxruntime
+  mlend = (1.1*(tnow-chrono_runt%tstart)) .GT. max_runtime
 
 
   CALL mpi_allreduce(mlend, nlend, 1, MPI_LOGICAL, MPI_LOR, MPI_COMM_WORLD, ierr)
@@ -75,7 +68,7 @@ SUBROUTINE tesend
      RETURN
   END IF
   !________________________________________________________________________________
-  !                   5.  NRUN modified through "stop file"
+  !                   5.  Stop file
   !
   IF( (my_id .EQ. 0) .AND. (MOD(cstep, ncheck_stop) == 0) ) THEN
      INQUIRE(file=stop_file, exist=mlexist)

@@ -119,7 +119,7 @@ python example_parameter_scan.py
 from gyacomo_simulation import GyacomoSimulation
 
 sim = GyacomoSimulation(run_dir='./my_simulation', jobnum=0)
-sim.params['BASIC']['tmax'] = 10.0
+sim.params['TIME_STEPPING']['t_end'] = 10.0
 sim.params['GRID']['Nx'] = 4
 sim.setup_directory()
 ```
@@ -179,9 +179,10 @@ sim.params['GRID']['jmax'] = 3   # Laguerre polynomial degree
 
 ### Configure diagnostics
 ```python
-sim.params['DIAGNOSTICS']['dtsave_0d'] = 0.05  # Time traces
-sim.params['DIAGNOSTICS']['dtsave_3d'] = 0.2   # 3D fields
-sim.params['DIAGNOSTICS']['dtsave_5d'] = 1.0   # Full distribution
+ts = sim.params['TIME_STEPPING']
+ts['num_frames']         = int(ts['t_end']/0.2)   # 3D fields every 0.2
+ts['write_5d_frequency'] = 0.2                    # phase-space states (restart) every 5 frames
+ts['int_diag_calc_num']  = int(ts['t_end']/0.05)  # time traces every 0.05
 ```
 
 ## Troubleshooting
@@ -212,9 +213,8 @@ sim.run(nproc=8)
 
 # Restart from previous job
 sim_restart = GyacomoSimulation(run_dir='./my_sim', jobnum=1)
-sim_restart.params['BASIC']['job2load'] = 0  # Load from job 0
-sim_restart.params['BASIC']['tmax'] = 20.0   # Run longer
-sim_restart.run(nproc=8)
+sim_restart.params['TIME_STEPPING']['t_end'] = 20.0   # Run longer
+sim_restart.run(nproc=8, restart='last')              # gyacomo -r last
 ```
 
 ### Custom plotting

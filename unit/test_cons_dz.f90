@@ -302,7 +302,7 @@ CONTAINS
     WRITE(lu_in,'(A)')       "  hierarchy_closure = 'truncation'"
     WRITE(lu_in,'(A)')       '/'
     WRITE(lu_in,'(A)')       '&SPECIES'
-    WRITE(lu_in,'(A)')       "  name_  = 'ions'"
+    WRITE(lu_in,'(A)')       "  name_  = 'ion'"
     WRITE(lu_in,'(A)')       '  tau_   = 1.0'
     WRITE(lu_in,'(A)')       '  sigma_ = 1.0'
     WRITE(lu_in,'(A)')       '  q_     = 1.0'
@@ -310,7 +310,7 @@ CONTAINS
     WRITE(lu_in,'(A)')       '  k_T_   = 0.0'
     WRITE(lu_in,'(A)')       '/'
     WRITE(lu_in,'(A)')       '&SPECIES'
-    WRITE(lu_in,'(A)')       "  name_  = 'electrons'"
+    WRITE(lu_in,'(A)')       "  name_  = 'elc'"
     WRITE(lu_in,'(A)')       '  tau_   = 0.8'
     WRITE(lu_in,'(A)')       '  sigma_ = 0.2'
     WRITE(lu_in,'(A)')       '  q_     = -1.0'
@@ -324,8 +324,10 @@ CONTAINS
     WRITE(lu_in,'(A)')       '&INITIAL'
     WRITE(lu_in,'(A)')       "  INIT_OPT = 'phi'"
     WRITE(lu_in,'(A)')       '/'
-    WRITE(lu_in,'(A)')       '&TIME_INTEGRATION'
-    WRITE(lu_in,'(A)')       "  numerical_scheme = 'RK4'"
+    WRITE(lu_in,'(A)')       '&TIME_STEPPING'
+    WRITE(lu_in,'(A)')       '  t_end        = 1.0'
+    WRITE(lu_in,'(A)')       '  dt           = 0.01'
+    WRITE(lu_in,'(A)')       "  time_stepper = 'RK4'"
     WRITE(lu_in,'(A)')       '/'
     REWIND(lu_in)
   END SUBROUTINE write_input_deck

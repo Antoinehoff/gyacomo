@@ -45,12 +45,7 @@ SUBROUTINE memory
   
   ! 4D+ arrays
   CALL allocate_array(         Napjz, 1,local_na,  1,local_np,  1,local_nj, 1,local_nz)
-  CALL allocate_array(          dens, 1,local_na, 1,local_nky, 1,local_nkx, 1,local_nz)
-  CALL allocate_array(          upar, 1,local_na, 1,local_nky, 1,local_nkx, 1,local_nz)
-  CALL allocate_array(          uper, 1,local_na, 1,local_nky, 1,local_nkx, 1,local_nz)
-  CALL allocate_array(          Tpar, 1,local_na, 1,local_nky, 1,local_nkx, 1,local_nz)
-  CALL allocate_array(          Tper, 1,local_na, 1,local_nky, 1,local_nkx, 1,local_nz)
-  CALL allocate_array(          temp, 1,local_na, 1,local_nky, 1,local_nkx, 1,local_nz)
+  ALLOCATE(gk_moms(local_na, 6, local_nky, local_nkx, local_nz)); gk_moms = 0._xp
   
   ! 3D arrays
   CALL allocate_array(inv_poisson_op, 1,local_nky, 1,local_nkx, 1,local_nz)

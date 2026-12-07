@@ -5,7 +5,7 @@ MODULE linear_growth
   !
   ! A linear run has no saturation mechanism: the fastest growing mode simply
   ! grows as exp(gamma t) until it reaches the largest representable number and
-  ! the run dies on a NaN. The only way to avoid that used to be to guess a tmax
+  ! the run dies on a NaN. The only way to avoid that used to be to guess a t_end
   ! small enough for the growth rate one is trying to measure, which is circular
   ! and has to be redone for every ky. Renormalising the state leaves the linear
   ! solution unchanged (the equations are homogeneous in the fields) and removes
@@ -218,7 +218,7 @@ CONTAINS
       ! healthy run stays quiet, far enough to be said before the answer is wrong.
       IF ((ABS(AIMAG(LOG(ratio))) .GT. 0.9_xp*PI) .AND. (.NOT. warned_wrap)) THEN
         CALL speak('LIN_GROWTH: the mode turns by nearly pi between two '//&
-                   'measurements, omega may alias -> reduce dtsave_0d',0)
+                   'measurements, omega may alias -> raise int_diag_calc_num',0)
         warned_wrap = .TRUE.
       ENDIF
       ikyg        = iky + local_nky_offset

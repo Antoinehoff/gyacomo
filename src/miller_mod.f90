@@ -52,7 +52,7 @@ CONTAINS
   !>Get Miller metric, magnetic field, jacobian etc.
   subroutine get_miller(geom,trpeps,major_R,major_Z,q0,shat,Npol,amhd,edge_opt,&
        C_y,C_xy,Cyq0_x0,xpdx_pm_geom,gxx_,gxy_,gxz_,gyy_,gyz_,gzz_,dBdx_,dBdy_,dBdz_,&
-       Bfield_,jacobian_,R_hat_,Z_hat_,dxdR_,dxdZ_)
+       Bfield_,jacobian_,R_hat_,Z_hat_,dxdR_,dxdZ_,dRdx_fl_,dZdx_fl_)
     !!!!!!!!!!!!!!!! GYACOMO INTERFACE !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
     CHARACTER(len=16), INTENT(IN) :: geom
     real(xp), INTENT(INOUT) :: trpeps          ! eps in gyacomo (inverse aspect ratio)
@@ -69,6 +69,9 @@ CONTAINS
                                               gxx_,gxy_,gxz_,gyy_,gyz_,gzz_,&
                                               dBdx_,dBdy_,dBdz_,Bfield_,jacobian_,&
                                               R_hat_,Z_hat_,dxdR_,dxdZ_
+    ! (output only) covariant radial vector e_x in the poloidal plane, i.e.
+    ! dR/dx and dZ/dx at fixed (y,z): where the field line at x moves to
+    real(xp), dimension(local_nz+ngz,nzgrid), INTENT(OUT), OPTIONAL :: dRdx_fl_, dZdx_fl_
     INTEGER :: iz,eo
     ! No parameter in gyacomo yet
     real(xp) :: sign_Ip_CW=1._xp ! current sign (only normal current)
@@ -99,7 +102,8 @@ CONTAINS
     real(xp), dimension(500*(Npol+1)):: g_xx, g_xy, g_xz, g_yy, g_yz, g_zz, tmp_arr_s, dxdR_s, dxdZ_s, K_x, K_y !tmp_arr2
 
     real(xp), dimension(1:total_nz+ngz):: gxx_out,gxy_out,gxz_out,gyy_out,gyz_out,gzz_out,Bfield_out,jacobian_out, dBdx_out, dBdz_out, chi_out
-    real(xp), dimension(1:total_nz+ngz):: R_out, Z_out, dxdR_out, dxdZ_out
+    real(xp), dimension(1:total_nz+ngz):: R_out, Z_out, dxdR_out, dxdZ_out, dRdx_out, dZdx_out
+    real(xp), dimension(500*(Npol+1)):: R_rho_s, Z_rho_s, dRdx_s, dZdx_s
     real(xp):: d_inv, drPsi, dxPsi, dq_dx, dq_dpsi, R0, Z0, B0, F, D0_full, D1_full, D2_full, D3_full
     ! real(xp) :: Lnorm, Psi0 ! currently module-wide defined anyway
     real(xp):: pprime, ffprime, D0_mid, D1_mid, D2_mid, D3_mid, dx_drho, pi, mu_0, dzprimedz
@@ -455,11 +459,17 @@ CONTAINS
        dlp_s = tmp_arr_s(np_s:1:-1)
        call lag3interp(Rc,theta,np,tmp_arr_s,theta_s_reverse,np_s)
        Rc_s = tmp_arr_s(np_s:1:-1)
+       call lag3interp(R_rho,theta,np,tmp_arr_s,theta_s_reverse,np_s)
+       R_rho_s = tmp_arr_s(np_s:1:-1)
+       call lag3interp(Z_rho,theta,np,tmp_arr_s,theta_s_reverse,np_s)
+       Z_rho_s = tmp_arr_s(np_s:1:-1)
     else
        call lag3interp(nu1,theta,np,nu1_s,theta_s,np_s)
        call lag3interp(Bp,theta,np,Bp_s,theta_s,np_s)
        call lag3interp(dlp,theta,np,dlp_s,theta_s,np_s)
        call lag3interp(Rc,theta,np,Rc_s,theta_s,np_s)
+       call lag3interp(R_rho,theta,np,R_rho_s,theta_s,np_s)
+       call lag3interp(Z_rho,theta,np,Z_rho_s,theta_s,np_s)
     endif
 
     psi1_s = R_s*Bp_s*sign_Ip_CW
@@ -512,6 +522,11 @@ CONTAINS
     !(R,Z) derivatives for visualization
     dxdR_s = dx_drho/drPsi*psi1_s*cosu_s
     dxdZ_s = dx_drho/drPsi*psi1_s*sinu_s
+    ! (output only) e_x = d(R,Z)/dx at fixed chi: the theta derivative at fixed
+    ! rho plus the shift of theta at fixed chi, dtheta/dx = -dchidx/(dchi/dtheta)
+    ! (R_theta_s and Z_theta_s are already derivatives in chi)
+    dRdx_s = R_rho_s/dx_drho - dchidx_s*R_theta_s
+    dZdx_s = Z_rho_s/dx_drho - dchidx_s*Z_theta_s
 
     ! GHOSTS ADAPTED VERSION
     if (edge_opt==0._xp) then
@@ -563,6 +578,8 @@ CONTAINS
       call lag3interp(Z_s,chi_s,np_s,Z_out,chi_out,total_nz+ngz)
       call lag3interp(dxdR_s,chi_s,np_s,dxdR_out,chi_out,total_nz+ngz)
       call lag3interp(dxdZ_s,chi_s,np_s,dxdZ_out,chi_out,total_nz+ngz)
+      call lag3interp(dRdx_s,chi_s,np_s,dRdx_out,chi_out,total_nz+ngz)
+      call lag3interp(dZdx_s,chi_s,np_s,dZdx_out,chi_out,total_nz+ngz)
       ! Fill the local geom arrays with the results
       DO iz = 1,local_nz + ngz
         gxx_(iz,eo)      = gxx_out(iz+local_nz_offset)
@@ -580,6 +597,8 @@ CONTAINS
         Z_hat_(iz,eo)    = Z_out(iz+local_nz_offset)
         dxdR_(iz,eo)     = dxdR_out(iz+local_nz_offset)
         dxdZ_(iz,eo)     = dxdZ_out(iz+local_nz_offset)
+        IF (PRESENT(dRdx_fl_)) dRdx_fl_(iz,eo) = dRdx_out(iz+local_nz_offset)
+        IF (PRESENT(dZdx_fl_)) dZdx_fl_(iz,eo) = dZdx_out(iz+local_nz_offset)
       ENDDO
   ENDDO
   contains

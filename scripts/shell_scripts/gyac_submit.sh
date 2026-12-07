@@ -106,6 +106,12 @@ read np ny nz <<< $(cat $mpi_config)
 tasks=$((np * ny * nz))
 nodes=$((tasks / cores_per_node))
 
+# A continuation (simid > 0) restarts from the last moments frame (-r last)
+restart_opt=""
+if [[ $((10#$simid)) -gt 0 ]]; then
+    restart_opt="-r last"
+fi
+
 slurm_script=$(cat <<EOF
 #!/bin/bash
 #SBATCH -N $nodes
@@ -118,7 +124,7 @@ slurm_script=$(cat <<EOF
 #SBATCH -t $runtime
 #SBATCH --cpus-per-task=1
 
-srun -n $tasks --cpu-bind=cores $exe $np $ny $nz $simid
+srun -n $tasks --cpu-bind=cores $exe --dp $np --dy $ny --dz $nz -i params_${simid}.in $restart_opt
 EOF
 )
 
@@ -159,8 +165,8 @@ echo "$slurm_script" > "$slurm_script_file"
 chmod +x "$slurm_script_file"
 
 if [[ $simid_num -gt 0 ]]; then
-    # Copy and update job2load in the new param file
-    awk -v "ID=$prev_simid_formatted" '{if ($1 == "job2load") print "  job2load   = "ID; else print $0}' "$params_file" > "$new_params_file"
+    # Copy the param file (the restart is given on the command line, -r last)
+    cp "$params_file" "$new_params_file"
 
     # Check for the previous job ID file
     prev_job_file="jobid_${prev_simid_formatted}.txt"

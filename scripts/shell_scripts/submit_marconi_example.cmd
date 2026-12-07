@@ -12,4 +12,4 @@
 #SBATCH --qos=normal                # quality of service
 
  # run the code
-srun --cpu-bind=cores -l ./gyacomo.exe 2 24 1 0
+srun --cpu-bind=cores -l ./gyacomo.exe --dp 2 --dy 24 --dz 1 -i fort_00.90

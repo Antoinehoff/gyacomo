@@ -1,9 +1,14 @@
-&BASIC
-  nrun       = 100000000
-  dt         = 0.0022361
-  tmax       = 30
-  maxruntime = 356400
-  job2load   = -1
+&TIME_STEPPING
+  t_end              = 30
+  num_frames         = 15
+  write_3d_frequency = 1.0
+  write_2d_frequency = 0.
+  write_5d_frequency = 0.02   ! 5d moments = restart checkpoints (the last state is always saved)
+  int_diag_calc_num  = 30   ! time-series samples
+  print_frequency    = 2.0   ! terminal lines per frame (as before: one per sample)
+  time_stepper       = 'RK4'
+  dt                 = 0.0022361   ! fixed step (remove for the adaptive step)
+  max_runtime        = 356400
 /
 &GRID
   pmax  = 10
@@ -33,19 +38,7 @@
   PB_PHASE= .false.
 /
 &DIAGNOSTICS
-  dtsave_0d = 1
-  dtsave_1d = -1
-  dtsave_2d = -1
-  dtsave_3d = 2
-  dtsave_5d = 100
   write_doubleprecision = .false.
-  write_gamma = .true.
-  write_hf    = .true.
-  write_phi   = .true.
-  write_Na00  = .true.
-  write_Napj  = .false.
-  write_dens  = .false.
-  write_temp  = .true.
 /
 &MODEL
 LINEARITY = 'linear'
@@ -75,7 +68,7 @@ RM_LD_T_EQ= .false.
   nmax             =0
 /
 &SPECIES
-  name_  = 'ions' 
+  name_  = 'ion' 
   tau_   = 1
   sigma_ = 1
   q_     = 1
@@ -83,7 +76,7 @@ RM_LD_T_EQ= .false.
   K_T_   = 6.96
 /
 &SPECIES
-  name_  = 'electrons' 
+  name_  = 'elc' 
   tau_   = 1
   sigma_ = 0.023338
   q_     = -1
@@ -102,7 +95,4 @@ RM_LD_T_EQ= .false.
   init_background  = 0
   init_noiselvl = 1e-05
   iseed         = 42
-/
-&TIME_INTEGRATION
-  numerical_scheme = 'RK4'
 /

@@ -11,7 +11,8 @@ PROGRAM test_gather
   ! decompositions in GATHER_DIMS):
   !   mpirun -np 8 test_gather 1 4 2
   ! The product of the three arguments must be the number of ranks; without
-  ! arguments ppinit uses 1 x nranks x 1. The sizes below do not divide the
+  ! arguments ppinit uses 1 x nranks x 1. (The gyacomo executable takes them as
+  ! --dp --dy --dz; this test passes them to ppinit through cli_set_decomposition.) The sizes below do not divide the
   ! rank counts used by "make check" (7 over 2, 4 or 8; 6 over 4 or 8), so
   ! uneven and even empty local blocks are exercised.
   USE prec_const, ONLY: xp
@@ -19,6 +20,7 @@ PROGRAM test_gather
   USE parallel,   ONLY: ppinit, init_parallel_var, gather_xyz, gather_xyz_real, gather_pjz, gather_pjxyz, &
                         my_id, num_procs, num_procs_p, num_procs_ky, num_procs_z, rank_p, rank_ky, rank_z
   USE utility,    ONLY: decomp1D
+  USE cli,        ONLY: cli_set_decomposition
   USE test_harness
   IMPLICIT NONE
 
@@ -31,7 +33,16 @@ PROGRAM test_gather
   COMPLEX(xp), ALLOCATABLE :: f4_loc(:,:,:,:),     f4_tot(:,:,:,:)
   COMPLEX(xp), ALLOCATABLE :: f6_loc(:,:,:,:,:,:), f6_tot(:,:,:,:,:,:)
   CHARACTER(len=32) :: label
+  CHARACTER(len=16) :: arg
+  INTEGER :: dims(3), k
 
+  IF (COMMAND_ARGUMENT_COUNT() .GE. 3) THEN
+    DO k = 1, 3
+      CALL GET_COMMAND_ARGUMENT(k, arg)
+      READ(arg,*) dims(k)
+    ENDDO
+    CALL cli_set_decomposition(dims(1), dims(2), dims(3))
+  ENDIF
   CALL ppinit
   ! the same splitting as grid_mod (rank order along each direction)
   CALL decomp1D(NP,  num_procs_p,  rank_p,  ips,  ipe );  np_loc  = ipe  - ips  + 1

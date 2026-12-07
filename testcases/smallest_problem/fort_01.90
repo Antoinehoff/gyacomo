@@ -1,8 +1,14 @@
-&BASIC
-  nrun   = 1
-  dt     = 0.01
-  tmax   = 1
-  maxruntime = 356400
+&TIME_STEPPING
+  t_end              = 1
+  num_frames         = 1
+  write_3d_frequency = 0.
+  write_2d_frequency = 0.
+  write_5d_frequency = 0.   ! 5d moments = restart checkpoints (the last state is always saved)
+  int_diag_calc_num  = 0   ! time-series samples
+  print_frequency    = 0.   ! terminal lines per frame (as before: one per sample)
+  time_stepper       = 'RK4'
+  dt                 = 0.01   ! fixed step (remove for the adaptive step)
+  max_runtime        = 356400
 /
 &GRID
   pmaxe  = 2
@@ -30,14 +36,6 @@
   nsave_3d = 1
   nsave_5d = 1
   write_doubleprecision = .f.
-  write_gamma = .t.
-  write_hf    = .t.
-  write_phi   = .t.
-  write_Na00  = .f.
-  write_Napj  = .t.
-  write_Sapj  = .f.
-  write_dens  = .t.
-  write_temp  = .t.
   job2load    = -1
 /
 &MODEL
@@ -77,7 +75,4 @@
   init_background  = 0
   init_noiselvl = 0.005
   iseed         = 42
-/
-&TIME_INTEGRATION
-  numerical_scheme = 'RK4'
 /

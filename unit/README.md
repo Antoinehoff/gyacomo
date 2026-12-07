@@ -39,7 +39,7 @@ make check TESTRUNNER="mpirun -np 1"
 | `test_landau_fluid_closure` | `closure_mod`, `moments_eq_rhs_mod` | the Faddeeva, `E_1` and `Ei` functions and the exact causal moments of the three phase-mixing ladders against scipy, the fitted closure coefficients against the same least squares done with numpy, and on a sheared s-alpha tube the `sgn(k_par)` operator on a ballooning-chain mode built from the parallel boundary map (both signs and a z-constant mode), the curvature and grad-B ghosts (sign of `omega_d`, the odd-ladder closure of the `p = P-1` curvature term, the removal of the field part of the `p = 0` ghost, truncation of the grad-B ghost on the zonal row), that the closure leaves the RHS of every `p <= P-2`, `j <= J-1` moment identical to truncation, high-order curvature responses and fits against 90-digit references (`landau_fluid_reference.py`), isolated spectra through P=128/J=64, and exact restoration of the curvature ghost and first RHS after adaptive-step initialization |
 | `test_nonlinear_closure` | `closure_mod`, `nonlinear_mod` | which Laguerre couplings `(n,j,s)` of the nonlinear term each `nonlinear_closure` retains (against the documented rule for each one), and whether the ExB and flutter brackets on random fields conserve `sum_pj |N_pj|^2` of each species: to round off for `full_sum`, `anti_laguerre_aliasing_sym` and `truncation` with `nmax >= 0`, and demonstrably not for `anti_laguerre_aliasing` (`truncation` with `nmax = -1`), whose unpaired couplings leak an O(1) fraction of `sum |N||S|` (run once per closure) |
 | `test_gather` | `parallel_mod` | the `gather_xyz`, `gather_xyz_real`, `gather_pjz` and `gather_pjxyz` collectives on 8 ranks for six `p x ky x z` decompositions with uneven and empty local blocks: every element gathered on rank 0 equals an encoding of its global indices (run through `MPIRUN`, see `GATHER_DIMS`) |
-| `test_restart_load` | `restarts_mod` | `load_moments` on 1 to 8 ranks for seven `p x ky x z` decompositions: a (4,2) checkpoint whose elements encode their global indices is read back by a (4,2), a (6,3) and a (2,1) run; every local element must equal the encoded value of the file (zero for moments the file does not hold) and the frame's `time`/`cstep` must be restored (mode 01 writes the file, modes 02-04 read it; see `RESTART_DIMS`, `RESTART_MODES`) |
+| `test_restart_load` | `restarts_mod` | `load_moments` on 1 to 8 ranks for seven `p x ky x z` decompositions: a (4,2) checkpoint (one phase-space file per species, written by `out_put_moments`) whose elements encode their global indices is read back by a (4,2), a (6,3) and a (2,1) run; every local element must equal the encoded value of the file (zero for moments the file does not hold) and the frame's `time`/`cstep` must be restored (mode 01 writes the file, modes 02-04 read it; see `RESTART_DIMS`, `RESTART_MODES`) |
 
 ## How the build works
 
@@ -101,7 +101,8 @@ modes it is run with are in `EXB_MODES` in the Makefile.
 launches them with `$(MPIRUN) <nranks>` (default `mpirun -np`) once per
 decomposition in `GATHER_DIMS` / `RESTART_DIMS`. The restart suite runs in the
 test object directory, where it writes and removes its own `params_0N.in` and
-`outputs_00.h5`.
+`outputs/` (the checkpoint `gyacomo-ion_0.h5` and `gyacomo-elc_0.h5`, written by
+the writer of the code, `out_put_moments`).
 
 That test also stands up a whole run, `readinputs` then `auxval`, because the
 shear touches the grids and the operators. It does *not* call `basic_data`:

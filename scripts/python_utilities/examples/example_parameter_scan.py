@@ -34,8 +34,7 @@ for i, k_N in enumerate(k_N_values):
     sim = GyacomoSimulation(run_dir=run_dir, jobnum=0)
     
     # Set base parameters
-    sim.params['BASIC']['tmax'] = 10.0
-    sim.params['BASIC']['dt'] = 0.001
+    sim.params['TIME_STEPPING']['t_end'] = 10.0   # adaptive time step (no dt)
     
     # Grid
     sim.params['GRID']['Nx'] = 2
@@ -62,7 +61,7 @@ print("="*60)
 print(f"Created {len(simulations)} simulation directories")
 print("\nTo run all simulations, you can:")
 print("  1. Manually cd to each directory and run:")
-print("     mpirun -np 8 /path/to/gyacomo.exe 1 8 1 < params.in")
+print("     mpirun -np 8 /path/to/gyacomo.exe --dy 8 -i params.in")
 print("  2. Use a batch submission script")
 print("  3. Uncomment the following loop to run sequentially:\n")
 

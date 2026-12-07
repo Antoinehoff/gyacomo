@@ -20,7 +20,7 @@ from gyacomo_simulation import GyacomoSimulation
 sim = GyacomoSimulation(run_dir='./my_simulation', jobnum=0)
 
 # Modify parameters
-sim.params['BASIC']['tmax'] = 10.0
+sim.params['TIME_STEPPING']['t_end'] = 10.0
 sim.params['GEOMETRY']['delta'] = 0.3  # Set triangularity
 sim.params['SPECIES'][0]['k_T_'] = 6.0 # Ion temperature gradient
 
@@ -84,16 +84,17 @@ The `params` dictionary mirrors Fortran namelists:
 
 ```python
 sim.params = {
-    'BASIC': {'nrun', 'dt', 'tmax', 'maxruntime', 'job2load'},
+    'TIME_STEPPING': {'t_end', 'num_frames', 'write_3d_frequency', 'write_2d_frequency',
+                      'write_5d_frequency', 'int_diag_calc_num', 'time_stepper',
+                      'cfl_frac', 'dt' (fixed step; not given: adaptive), 'max_runtime', ...},
     'GRID': {'pmax', 'jmax', 'Nx', 'Lx', 'Ny', 'Ly', 'Nz', ...},
     'GEOMETRY': {'geom', 'q0', 'shear', 'eps', 'kappa', 'delta', ...},
-    'DIAGNOSTICS': {'dtsave_0d', 'dtsave_3d', 'dtsave_5d', ...},
+    'DIAGNOSTICS': {'output_dir', 'sim_name', 'write_doubleprecision', ...},
     'MODEL': {'LINEARITY', 'Na', 'nu', 'beta', 'ADIAB_E', ...},
     'CLOSURE': {'hierarchy_closure', 'dmax', 'nonlinear_closure', ...},
     'SPECIES': [{name_, tau_, sigma_, q_, k_N_, k_T_}, ...],
     'COLLISION': {'collision_model', 'GK_CO'},
     'INITIAL': {'INIT_OPT'},
-    'TIME_INTEGRATION': {'numerical_scheme'},
     'UNITS': {'n_ref', 'T_ref', 'R_ref', 'B_ref', ...}
 }
 ```
@@ -177,7 +178,7 @@ Load 3D spectral field at specific time.
 t3d, phi, tf = sim.load_field_3d('phi', time=5.0)
 ```
 
-Available fields: `'phi'`, `'psi'`, `'Na00'`, `'dens'`, `'upar'`, `'Tpar'`, `'temp'`
+Available fields: `'phi'` (file `field`), `'psi'` (`apar`), the gk moments of each species `'M0'`, `'M1'`, `'M2par'`, `'M2perp'`, `'M2'`, `'M3par'`, `'M3perp'`, `'M3'` (and the sets of `diag_moments_`, e.g. `'BiMaxwellianMoments'`); the first species is returned, `'elc_M0'` names one. `'Na00'` is `'M0'`.
 
 #### `field_to_realspace(field_kxkyz, iz=-1)`
 Transform spectral field to real space.
@@ -281,14 +282,14 @@ for delta in [0.3, -0.3]:
 ```python
 # Initial run (0-10 time units)
 sim = GyacomoSimulation(run_dir='./long_run', jobnum=0)
-sim.params['BASIC']['tmax'] = 10.0
+sim.params['TIME_STEPPING']['t_end'] = 10.0
 sim.run(nproc=8)
 
-# Restart (10-20 time units)
+# Restart (10-20 time units) from the last moments frame (gyacomo -r last);
+# the outputs continue in the same folder
 sim_restart = GyacomoSimulation(run_dir='./long_run', jobnum=1)
-sim_restart.params['BASIC']['job2load'] = 0
-sim_restart.params['BASIC']['tmax'] = 20.0
-sim_restart.run(nproc=8)
+sim_restart.params['TIME_STEPPING']['t_end'] = 20.0
+sim_restart.run(nproc=8, restart='last')
 ```
 
 ### 4. Batch Analysis

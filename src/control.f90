@@ -7,6 +7,7 @@ SUBROUTINE control
                         start_chrono, stop_chrono, day_and_time_str, show_title
   use prec_const,     ONLY: xp, stdout
   USE parallel,       ONLY: ppinit
+  USE cli,            ONLY: cli_parse, cli_help, cli_version
   USE initial,        ONLY: initialize
   USE mpi,            ONLY: MPI_COMM_WORLD
   USE diagnostics,    ONLY: diagnose
@@ -22,8 +23,11 @@ SUBROUTINE control
   !________________________________________________________________________________
   !           ]   1.   Prologue
 
-  !                   1.0     Initialize the parallel environment
+  !                   1.0     Read the command line and initialize the parallel
+  !                           environment (which acts on -h, --version and errors)
+  CALL cli_parse
   CALL ppinit
+  IF (cli_help .OR. cli_version) RETURN ! printed by ppinit, MPI finalized
   CALL speak('] MPI initialized',2)
   CALL mpi_barrier(MPI_COMM_WORLD, ierr)
 

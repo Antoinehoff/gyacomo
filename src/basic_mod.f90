@@ -4,13 +4,30 @@ MODULE basic
   use prec_const, ONLY : xp
   IMPLICIT none
   PRIVATE
-  ! INPUT PARAMETERS
-  INTEGER,  PUBLIC, PROTECTED :: nrun       = 1        ! Number of time steps to run
-  real(xp), PUBLIC, PROTECTED :: tmax       = 100000.0 ! Maximum simulation time
-  real(xp), PUBLIC, PROTECTED :: dt         = 1.0      ! Time step
-  real(xp), PUBLIC, PROTECTED :: maxruntime = 1e9      ! Maximum simulation CPU time
-  INTEGER,  PUBLIC, PROTECTED :: job2load   = 99       ! jobnum of the checkpoint to load
-  INTEGER,  PUBLIC, PROTECTED :: VERBOSE_LVL= 0        ! tune the amount of std out (0: only time and fluxes, 1: MPI distribution, 2: all stages of init)
+  ! INPUT PARAMETERS: namelist TIME_STEPPING (Gkeyll-like, first group of the
+  ! input file). Outputs are evenly spaced in time over [0, t_end]:
+  !   3d frames     every t_end/(num_frames*write_3d_frequency)
+  !   2d frames     every t_end/(num_frames*write_2d_frequency)
+  !   5d frames     every t_end/(num_frames*write_5d_frequency) (restart checkpoints)
+  !   time series   every t_end/int_diag_calc_num
+  !   terminal line every t_end/(num_frames*print_frequency)
+  ! (a frequency or count of 0 turns that output off). The time step is
+  ! adaptive unless dt > 0 is given.
+  real(xp), PUBLIC, PROTECTED :: t_end              = -1._xp  ! final time (required)
+  INTEGER,  PUBLIC, PROTECTED :: num_frames         = 10      ! number of frames over t_end
+  real(xp), PUBLIC, PROTECTED :: write_2d_frequency = 1._xp   ! 2d (outboard midplane) frames, per frame
+  real(xp), PUBLIC, PROTECTED :: write_3d_frequency = 1._xp   ! 3d frames, per frame
+  real(xp), PUBLIC, PROTECTED :: write_5d_frequency = 0.1_xp  ! 5d moments (checkpoints), per frame
+  INTEGER,  PUBLIC, PROTECTED :: int_diag_calc_num  = -1      ! time series samples over t_end (default 100 per frame)
+  real(xp), PUBLIC, PROTECTED :: print_frequency    = 1._xp   ! terminal progress lines, per frame
+  CHARACTER(len=10), PUBLIC, PROTECTED :: time_stepper = 'RK4' ! explicit Runge-Kutta scheme
+  real(xp), PUBLIC, PROTECTED :: cfl_frac           = 1._xp   ! fraction of the stability limit (adaptive dt)
+  real(xp), PUBLIC, PROTECTED :: dt_input           = -1._xp  ! dt in TIME_STEPPING: > 0 fixed step, else adaptive
+  real(xp), PUBLIC, PROTECTED :: dt_failure_tol     = 1.e-4_xp! a step below dt_failure_tol x first dt fails
+  INTEGER,  PUBLIC, PROTECTED :: num_failures_max   = 20      ! consecutive failed steps before the run stops
+  real(xp), PUBLIC, PROTECTED :: max_runtime        = 1.e9_xp ! wall time limit [s]
+  real(xp), PUBLIC, PROTECTED :: dt         = 1.0      ! Time step (current)
+  INTEGER,  PUBLIC, PROTECTED :: VERBOSE_LVL= 0        ! tune the amount of std out (0: only time and fluxes, 1: MPI distribution, 2: all stages of init); set in DIAGNOSTICS
   ! Auxiliary variables
   real(xp), PUBLIC, PROTECTED :: time   = 0            ! Current simulation time (Init from restart file)
 
@@ -19,12 +36,12 @@ MODULE basic
   INTEGER, PUBLIC, PROTECTED  :: cstep   = 0           ! Current step number (Init from restart file)
   LOGICAL, PUBLIC             :: nlend   = .FALSE.     ! Signal end of run
   LOGICAL, PUBLIC             :: crashed = .FALSE.     ! Signal end of crashed run
-  INTEGER, PUBLIC :: iframe0d ! counting the number of times 0d datasets are outputed (for diagnose)
-  INTEGER, PUBLIC :: iframe2d ! counting the number of times 2d datasets are outputed (for diagnose)
-  INTEGER, PUBLIC :: iframe3d ! counting the number of times 3d datasets are outputed (for diagnose)
-  INTEGER, PUBLIC :: iframe5d ! counting the number of times 5d datasets are outputed (for diagnose)
+  INTEGER, PUBLIC :: iframe0d = 0 ! counting the number of times 0d datasets are outputed (for diagnose)
+  INTEGER, PUBLIC :: iframe2d = 0 ! counting the number of times 2d datasets are outputed (for diagnose)
+  INTEGER, PUBLIC :: iframe3d = 0 ! counting the number of times 3d datasets are outputed (for diagnose)
+  INTEGER, PUBLIC :: iframe5d = 0 ! counting the number of times 5d datasets are outputed (for diagnose)
   ! input file name
-  CHARACTER(len=32), PUBLIC, PROTECTED :: input_file = "params.in" 
+  CHARACTER(len=256), PUBLIC, PROTECTED :: input_file = "params.in" 
   !  List of logical file units
   INTEGER, PUBLIC, PROTECTED :: lu_in   = 90 ! File duplicated from STDIN
   INTEGER, PUBLIC, PROTECTED :: lu_stop = 91 ! stop file, see subroutine TESEND
@@ -55,7 +72,7 @@ MODULE basic
   CHARACTER(len=*), PUBLIC, PARAMETER :: maindir = ""
 #endif
   ! Routines interfaces
-  PUBLIC :: allocate_array, basic_outputinputs,basic_data, show_title,&
+  PUBLIC :: allocate_array, basic_outputinputs,basic_data, basic_readinputs, output_period, set_verbose_lvl, show_title,&
             speak, str, increase_step, increase_cstep, increase_time, display_h_min_s,&
             set_basic_cp, daytim, start_chrono, stop_chrono, change_dt, day_and_time_str
   ! Interface for allocating arrays, these routines allocate and initialize directly to zero
@@ -75,16 +92,12 @@ MODULE basic
 CONTAINS
   !================================================================================
   SUBROUTINE basic_data
-    !   Read basic data for input file
-
+    !   Find the input file and init the chronometers (the namelists are read
+    !   by readinputs, TIME_STEPPING first through basic_readinputs)
     use prec_const
     IMPLICIT NONE
 
-    NAMELIST /BASIC/  nrun, dt, tmax, maxruntime, job2load, VERBOSE_LVL
-
     CALL find_input_file
-
-    READ(lu_in,basic)
 
     !Init chronometers
     chrono_runt%ttot = 0
@@ -106,28 +119,90 @@ CONTAINS
 #endif
   END SUBROUTINE basic_data
 
+  !> Read the TIME_STEPPING namelist. It may sit anywhere in the file (the
+  !! convention is first); the file is rewound before and after, so that the
+  !! groups read next start from the top.
+  SUBROUTINE basic_readinputs
+    use prec_const
+    IMPLICIT NONE
+    REAL(xp) :: dt
+    INTEGER  :: ios
+    CHARACTER(len=256) :: msg
+    NAMELIST /TIME_STEPPING/ t_end, num_frames, write_2d_frequency, write_3d_frequency, &
+                             write_5d_frequency, int_diag_calc_num, print_frequency, time_stepper, cfl_frac, &
+                             dt, dt_failure_tol, num_failures_max, max_runtime
+    dt = -1._xp
+    REWIND(lu_in)
+    READ(lu_in, nml=TIME_STEPPING, iostat=ios, iomsg=msg)
+    IF (ios .NE. 0) THEN
+      WRITE(*,'(A)') ' >> ERROR << TIME_STEPPING namelist: '//TRIM(msg)
+      ERROR STOP '>> ERROR << the input file needs a valid &TIME_STEPPING group (t_end, num_frames, ...)'
+    ENDIF
+    REWIND(lu_in)
+    IF (t_end .LE. 0._xp) ERROR STOP '>> ERROR << TIME_STEPPING: t_end must be given (> 0)'
+    IF (num_frames .LT. 0) ERROR STOP '>> ERROR << TIME_STEPPING: num_frames must be >= 0'
+    IF ((write_2d_frequency .LT. 0._xp) .OR. (write_3d_frequency .LT. 0._xp) .OR. &
+        (write_5d_frequency .LT. 0._xp) .OR. (print_frequency .LT. 0._xp)) &
+      ERROR STOP '>> ERROR << TIME_STEPPING: write_*_frequency and print_frequency must be >= 0'
+    IF (int_diag_calc_num .LT. 0) int_diag_calc_num = 100*MAX(num_frames,1)
+    IF (cfl_frac .LE. 0._xp) ERROR STOP '>> ERROR << TIME_STEPPING: cfl_frac must be > 0'
+    ! (the local dt is the namelist key; change_dt sets the module's dt)
+    dt_input = dt
+    IF (dt_input .GT. 0._xp) CALL change_dt(dt_input)
+  END SUBROUTINE basic_readinputs
+
+  !> The interval between two outputs of a kind, from TIME_STEPPING (<= 0: off).
+  REAL(xp) FUNCTION output_period(kind)
+    IMPLICIT NONE
+    CHARACTER(len=*), INTENT(IN) :: kind   ! '0d', '2d', '3d', '5d' or 'print'
+    REAL(xp) :: f
+    output_period = -1._xp
+    SELECT CASE (kind)
+    CASE ('0d')
+      IF (int_diag_calc_num .GT. 0) output_period = t_end/REAL(int_diag_calc_num,xp)
+      RETURN
+    CASE ('2d'); f = write_2d_frequency
+    CASE ('3d'); f = write_3d_frequency
+    CASE ('5d'); f = write_5d_frequency
+    CASE ('print'); f = print_frequency
+    CASE DEFAULT; f = 0._xp
+    END SELECT
+    IF ((num_frames .GT. 0) .AND. (f .GT. 0._xp)) output_period = t_end/(REAL(num_frames,xp)*f)
+  END FUNCTION output_period
+
+  SUBROUTINE set_verbose_lvl(lvl)
+    IMPLICIT NONE
+    INTEGER, INTENT(IN) :: lvl
+    VERBOSE_LVL = lvl
+  END SUBROUTINE set_verbose_lvl
 
   SUBROUTINE basic_outputinputs(fid)
     !
-    !    Write the input parameters to the results_xx.h5 file
+    !    Write the input parameters to the output header
     !
     USE prec_const
     USE futils, ONLY: attach, creatd
     IMPLICIT NONE
     INTEGER, INTENT(in) :: fid
     CHARACTER(len=256)  :: str
-    WRITE(str,'(a)') '/data/input/basic'
-    CALL creatd(fid, 0,(/0/),TRIM(str),'Basic Input')
-    CALL attach(fid, TRIM(str), "start_iframe0d", iframe0d)
-    CALL attach(fid, TRIM(str), "start_iframe2d", iframe2d)
-    CALL attach(fid, TRIM(str), "start_iframe3d", iframe3d)
-    CALL attach(fid, TRIM(str), "start_iframe5d", iframe5d)
-    CALL attach(fid, TRIM(str),  "start_time",     time)
-    CALL attach(fid, TRIM(str), "start_cstep",    cstep-1)
-    CALL attach(fid, TRIM(str),          "dt",       dt)
-    CALL attach(fid, TRIM(str),        "tmax",     tmax)
-    CALL attach(fid, TRIM(str),        "nrun",     nrun)
-    CALL attach(fid, TRIM(str),    "cpu_time",       -1)
+    WRITE(str,'(a)') '/data/input/time_stepping'
+    CALL creatd(fid, 0,(/0/),TRIM(str),'Time stepping input')
+    CALL attach(fid, TRIM(str), "t_end",              t_end)
+    CALL attach(fid, TRIM(str), "num_frames",         num_frames)
+    CALL attach(fid, TRIM(str), "write_2d_frequency", write_2d_frequency)
+    CALL attach(fid, TRIM(str), "write_3d_frequency", write_3d_frequency)
+    CALL attach(fid, TRIM(str), "write_5d_frequency", write_5d_frequency)
+    CALL attach(fid, TRIM(str), "int_diag_calc_num",  int_diag_calc_num)
+    CALL attach(fid, TRIM(str), "print_frequency",    print_frequency)
+    CALL attach(fid, TRIM(str), "time_stepper",       TRIM(time_stepper))
+    CALL attach(fid, TRIM(str), "cfl_frac",           cfl_frac)
+    CALL attach(fid, TRIM(str), "dt",                 dt_input)
+    CALL attach(fid, TRIM(str), "dt_failure_tol",     dt_failure_tol)
+    CALL attach(fid, TRIM(str), "num_failures_max",   num_failures_max)
+    CALL attach(fid, TRIM(str), "max_runtime",        max_runtime)
+    CALL attach(fid, TRIM(str), "start_time",         time)
+    CALL attach(fid, TRIM(str), "start_cstep",        cstep)
+    CALL attach(fid, TRIM(str), "start_jobnum",       jobnum)
   END SUBROUTINE basic_outputinputs
   !! Increments private attributes
   SUBROUTINE increase_step
@@ -189,44 +264,28 @@ CONTAINS
   END SUBROUTINE
   !================================================================================
   SUBROUTINE find_input_file
-    USE parallel, ONLY: my_id
+    ! The input file is the one given with -i (see the cli module); without
+    ! it, params.in or fort.90 in the working directory, as before.
+    USE cli, ONLY: cli_input
     IMPLICIT NONE
-    CHARACTER(len=32) :: str_
-    INTEGER :: nargs, fileid, l, ierr
     LOGICAL :: mlexist, file_found
-    nargs = COMMAND_ARGUMENT_COUNT()
     file_found = .false. ! to check if the input file was correctly set
-
-    ! Input param, option 1: input file is defined with an index as command argument
-    IF((nargs .EQ. 1) .OR. (nargs .EQ. 4)) THEN 
-      CALL GET_COMMAND_ARGUMENT(nargs, str_, l, ierr)
-      READ(str_(1:l),'(i3)')  fileid
-      ! Old verson with "fort_XX.90" format (for retro compatibility)
-      WRITE(input_file,'(a,a1,i2.2,a3)') 'fort','_',fileid,'.90'
-      INQUIRE(file=input_file, exist=mlexist)
-      IF( mlexist ) THEN
-        CALL speak('Reading input '// input_file,0)
-        OPEN(lu_in, file=input_file)
-        file_found = .true.
-      ELSE
-        ! new verson with "params_XX.in" format
-        WRITE(input_file,'(a,a1,i2.2,a3)') 'params','_',fileid,'.in'
-        INQUIRE(file=input_file, exist=mlexist)
-        IF( mlexist ) THEN
-          CALL speak('Reading input '// input_file,0)
-          OPEN(lu_in, file=input_file)
-          file_found = .true.
-        ENDIF
-      ENDIF
-      IF (.NOT. file_found) THEN
-        WRITE(*,*)  'Error stop: ' // input_file // ' not found.'
+    IF (LEN_TRIM(cli_input) .GT. 0) THEN
+      input_file = cli_input
+      INQUIRE(file=TRIM(input_file), exist=mlexist)
+      IF (.NOT. mlexist) THEN
+        WRITE(*,*)  'Error stop: input file '//TRIM(input_file)//' not found.'
         ERROR STOP
       ENDIF
+      CALL speak('Reading input '//TRIM(input_file),0)
+      OPEN(lu_in, file=TRIM(input_file))
+      file_found = .true.
     ELSE
-      ! Input param, option 2: a fort.90 or parameter.in input file is present
+      ! Default: a fort.90 or params.in input file is present
       INQUIRE(file='fort.90', exist=mlexist)
       IF ( mlexist ) THEN
         CALL speak('Reading default input file (fort.90)',1)
+        input_file = 'fort.90'
         OPEN(lu_in, file='fort.90')
         file_found = .true.
       ENDIF
@@ -234,11 +293,12 @@ CONTAINS
       INQUIRE(file='params.in', exist=mlexist)
       IF ( mlexist ) THEN
         CALL speak('Reading default input file (params.in)',1)
+        input_file = 'params.in'
         OPEN(lu_in, file='params.in')
         file_found = .true.
-      ENDIF        
+      ENDIF
     ENDIF
-    IF(.NOT. file_found) ERROR STOP "Error stop: basic input file not found (a file named params.in or fort.90 must be present)"
+    IF(.NOT. file_found) ERROR STOP "Error stop: input file not found (give one with -i, or have params.in or fort.90 in the working directory)"
 
   END SUBROUTINE find_input_file
   !================================================================================

@@ -60,17 +60,17 @@ do
              if (NR == 2) print "#SBATCH --job-name=" P_ "_" J_ "_" P1 "_" A1 "_" P2 "_" A2; 
         else if (NR == 3) print "#SBATCH --time="TR;
         else if (NR == 4) print "#SBATCH --nodes="Nnod;
-        else if (NR == 13)print "srun --cpu-bind=cores ./gyacomo " np " " ny " " nz " 0";
+        else if (NR == 13)print "srun --cpu-bind=cores ./gyacomo --dp " np " --dy " ny " --dz " nz " -i fort_00.90";
         else print $0}' ../submit_00.cmd > submit_00.cmd
         # Create new fort file from older one
         awk -v "P_=$P" -v "J_=$J" \
             -v "P1=${P_1}" -v "A1=${A_1[i]}" -v "L1=${L_1}" \
             -v "P2=${P_2}" -v "A2=${A_2[j]}" -v "L2=${L_2}" \
             -v "TM=$Tm_" -v "TR=$RT_gyaco" '{ 
-             if (NR == 04) print "  tmax        = "TM;
-        else if (NR == 05) print "  maxruntime  = "TR;
-        else if (NR == 09) print "  pmax        = "P_;
-        else if (NR == 10) print "  jmax        = "J_;
+             if ($1 == "t_end")       print "  t_end       = "TM;
+        else if ($1 == "max_runtime") print "  max_runtime = "TR;
+        else if ($1 == "pmax")        print "  pmax        = "P_;
+        else if ($1 == "jmax")        print "  jmax        = "J_;
         else if (NR == L1) print "  "P1"        = "A1" ! Scanned";
         else if (NR == L2) print "  "P2"        = "A2" ! Scanned";
         else print $0}' ../fort_00.90 > fort_00.90
