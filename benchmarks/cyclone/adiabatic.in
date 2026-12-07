@@ -1,84 +1,187 @@
+! Every input key is listed: the ones this case does not set are commented, with their default.
 
 &TIME_STEPPING
-  t_end              = 50
-  num_frames         = 50
-  write_3d_frequency = 1.0
-  write_2d_frequency = 0.
-  write_5d_frequency = 0.05   ! 5d moments = restart checkpoints (the last state is always saved)
-  int_diag_calc_num  = 500   ! time-series samples
-  print_frequency    = 10.0   ! terminal lines per frame (as before: one per sample)
-  time_stepper       = 'RK4'
-  dt                 = 0.01   ! fixed step (remove for the adaptive step)
-  max_runtime        = 72000
+  t_end = 50                        ! final time [R/c_s] (required)
+  num_frames = 50                   ! frames over t_end
+  write_2d_frequency = 0.           ! 2d (z = 0) frames per frame
+  write_3d_frequency = 1.0          ! 3d frames per frame
+  write_5d_frequency = 0.05         ! phase-space (restart) frames per frame
+  int_diag_calc_num = 500           ! time-series samples over t_end (-1: 100 per frame)
+  print_frequency = 10.0            ! terminal lines per frame
+  time_stepper = 'RK4'              ! EE, RK2, RK3, SSP_RK3, ODE23, RK4, DOPRI5
+  ! cfl_frac = 1.0                  ! fraction of the stability limit (adaptive dt)
+  dt = 0.01                         ! fixed time step (absent or <= 0: adaptive)
+  ! dt_failure_tol = 1.e-4          ! a step below this x first dt fails
+  ! num_failures_max = 20           ! consecutive failed steps before stopping
+  max_runtime = 72000               ! wall-time limit [s]
 /
 &GRID
-  pmax   = 4
-  jmax   = 1
-  Nx     = 64
-  Lx     = 120
-  Ny     = 48
-  Ly     = 120
-  Nz     = 16
-  SG     = .f.
-  Nexc   = 0
+  pmax = 4                          ! max Hermite degree
+  jmax = 1                          ! max Laguerre degree
+  Nx = 64                           ! x grid points (kx modes)
+  Lx = 120                          ! x box size [rho_s]
+  Ny = 48                           ! y grid points (Ny/2+1 ky modes)
+  Ly = 120                          ! y box size [rho_s]
+  Nz = 16                           ! z grid points
+  SG = .f.                          ! staggered z grid for odd p
+  Nexc = 0                          ! Lx multiple of the sheared BC (<= 0: from Lx)
 /
 &GEOMETRY
-  geom   = 's-alpha'
-  !geom   = 'miller'
-  q0     = 1.4
-  shear  = 0.8
-  eps    = 0.18
-  kappa  = 1.0
-  s_kappa= 0.0
-  delta  = 0.0
-  s_delta= 0.0
-  zeta   = 0.0
-  s_zeta = 0.0
-  parallel_bc = 'dirichlet'
-  shift_y= 0.0
+  geom = 's-alpha'                  ! 's-alpha', 'miller', 'circular', 'z-pinch', 'vmec'
+  q0 = 1.4                          ! safety factor
+  shear = 0.8                       ! magnetic shear
+  eps = 0.18                        ! inverse aspect ratio
+  kappa = 1.0                       ! Miller: elongation
+  s_kappa = 0.0                     ! Miller: elongation shear
+  delta = 0.0                       ! Miller: triangularity
+  s_delta = 0.0                     ! Miller: triangularity shear
+  zeta = 0.0                        ! Miller: squareness
+  s_zeta = 0.0                      ! Miller: squareness shear
+  ! theta1 = 0.0                    ! Miller global (not ready)
+  ! theta2 = 0.0                    ! Miller global (not ready)
+  parallel_bc = 'dirichlet'         ! 'dirichlet', 'periodic', 'cyclic', 'shearless', 'disconnected'
+  shift_y = 0.0                     ! phase shift of the parallel BC
+  ! Npol = 1.0                      ! poloidal turns of the tube
+  ! PB_PHASE = .f.                  ! phase factor of the parallel BC
+  ! vmec_file = ''                  ! VMEC: HDF5 file (wout2h5.py)
+  ! torflux = 0.5                   ! VMEC: normalized toroidal flux s
+  ! alpha0 = 0.0                    ! VMEC: field-line label
+  ! zeta_center = 0.0               ! VMEC: toroidal angle of the tube centre
+  ! nfield_periods = -1.0           ! VMEC: tube length in field periods (<= 0: one turn)
+  ! surface_option = 0              ! VMEC: 0 exact s, 1/2 nearest half/full-grid surface
+  ! z_equal_arc = .f.               ! VMEC: equal-arc z (not implemented)
+  ! Lref_opt = 'R'                  ! VMEC: reference length 'R' or 'a'
+  ! twist_shift_opt = 'local'       ! VMEC: twist-shift 'local' or 'global'
 /
 &DIAGNOSTICS
-  write_doubleprecision = .t.
+  ! output_dir = 'outputs'          ! output folder
+  ! sim_name = 'gyacomo'            ! prefix of the output files
+  ! flush_every = 100               ! series samples between flushes
+  ! flush_seconds = 60.0            ! wall seconds between flushes
+  write_doubleprecision = .t.       ! frames and series in double precision
+  ! VERBOSE_LVL = 0                 ! terminal verbosity
 /
 &MODEL
-  LINEARITY = 'nonlinear'
-  Na      = 1 ! number of species
-  mu_x    = 0.0
-  mu_y    = 0.0
-  N_HD    = 4
-  mu_z    = 2.0
-  HYP_V   = 'hypcoll'
-  mu_p    = 0.0
-  mu_j    = 0.0
-  nu      = 0.05
-  beta    = 0.0
-  ADIAB_E = .t.
+  LINEARITY = 'nonlinear'           ! 'linear' or 'nonlinear' (ExB bracket)
+  ! RM_LD_T_EQ = .f.                ! drop Landau damping of j > 0, p > 1
+  ! FORCE_SYMMETRY = .f.            ! force kx symmetry at ky = 0
+  ! MHD_PD = .t.                    ! MHD pressure drift (beta)
+  Na = 1                            ! number of kinetic species
+  ADIAB_E = .t.                     ! adiabatic electrons
+  ! ADIAB_I = .f.                   ! adiabatic ions
+  ! q_i = 1.0                       ! ion charge (adiabatic ions)
+  ! tau_i = 1.0                     ! T_i/T_e (adiabatic ions)
+  mu_x = 0.0                        ! x hyperdiffusion
+  mu_y = 0.0                        ! y hyperdiffusion
+  N_HD = 4                          ! order of the x, y hyperdiffusion
+  ! N_HDz = 4                       ! order of the z hyperdiffusion
+  ! HDz_h = .f.                     ! z hyperdiffusion on the non-adiabatic part
+  ! CONS_DZ = .f.                   ! free-energy conserving parallel derivative
+  mu_z = 2.0                        ! z hyperdiffusion
+  mu_p = 0.0                        ! Hermite hyperdiffusion
+  mu_j = 0.0                        ! Laguerre hyperdiffusion
+  HYP_V = 'hypcoll'                 ! velocity hyperdiffusion: 'none', 'hypcoll', 'dvpar4'
+  nu = 0.05                         ! collision frequency
+  ! k_gB = 1.0                      ! grad-B drift factor
+  ! k_cB = 1.0                      ! curvature drift factor
+  ! k_mB = 1.0                      ! mirror force factor
+  ! k_tB = 1.0                      ! trapping term factor
+  ! k_ldB = 1.0                     ! Landau damping factor
+  beta = 0.0                        ! electron beta (electromagnetic if > 0)
+  ! BPAR = .f.                      ! delta B_par fluctuations
+  ! PARNL = 'none'                  ! parallel nonlinearity: 'none', 'phi', 'full'
+  ! rho_star = 0.0                  ! rho_s/L_ref (PARNL)
+  ! PARNL_ELEC_ONLY = .f.           ! PARNL on negative species only
+  ! ExBrate = 0.0                   ! background ExB shearing rate
+  ! ExB_NL_CORRECTION = .t.         ! ExB shear correction of the bracket
+  ! ikxZF = 0                       ! kx index of a background zonal flow
+  ! ZFrate = 0.0                    ! shearing rate of that zonal flow
+  ! ZF_ONLY = .f.                   ! bracket of the background zonal flow only
+  ! KN_MODEL = 'std'                ! kernel: 'std', 'taylor', 'pade', 'gkeyll', 'gkeyll_dk'
+  ! ORDER = 1                       ! Taylor order (KN_MODEL taylor)
+  ! ORDER_NUM = 2                   ! Pade numerator order
+  ! ORDER_DEN = 4                   ! Pade denominator order
 /
 &CLOSURE
-  hierarchy_closure='truncation'
-  dmax = -1
-  nonlinear_closure='truncation'
-  nmax = 0
+  hierarchy_closure = 'truncation'  ! 'truncation', 'max_degree', 'monomial', 'hot_electrons', 'landau_fluid'
+  dmax = -1                         ! max evolved degree p+2j (-1: all)
+  nonlinear_closure = 'truncation'  ! 'truncation', 'full_sum', 'anti_laguerre_aliasing(_sym)'
+  nmax = 0                          ! bound of the nonlinear sum over n
+  ! lf_qpar = 3                     ! Landau fluid: terms of the parallel closure
+  ! lf_qdrift = 2                   ! Landau fluid: terms of the curvature closure
+  ! lf_qperp = 2                    ! Landau fluid: terms of the grad-B closure
+  ! lf_par = .t.                    ! Landau fluid: parallel closure
+  ! lf_drift = .t.                  ! Landau fluid: curvature closure
+  ! lf_perp = .f.                   ! Landau fluid: grad-B closure
+  ! lf_mirror = .f.                 ! Landau fluid: closed ghost in the mirror terms
+  ! lf_zonal = .f.                  ! Landau fluid: grad-B closure at ky = 0 too
 /
 &SPECIES
  ! ions
- name_ = 'ion'
- tau_  = 1.0
- sigma_= 1.0
- q_    = 1.0
- k_N_  = 2.22
- k_T_  = 6.96
+  name_ = 'ion'                     ! name ('ion', 'elc'), used in the file names
+  tau_ = 1.0                        ! temperature T_a/T_e
+  sigma_ = 1.0                      ! sqrt(m_a/m_i)
+  q_ = 1.0                          ! charge [e]
+  k_N_ = 2.22                       ! density gradient L_ref/L_N
+  k_T_ = 6.96                       ! temperature gradient L_ref/L_T
+  ! mu_ = 0.0                       ! species hyperdiffusion (untested)
+  ! diag_moments_ = 'M0','M1','M2par','M2perp','M2','M3par','M3perp','M3' ! gk moments written (Gkeyll names)
 /
 &COLLISION
-  collision_model = 'DG' !DG/SG/PA/LD (dougherty, sugama, pitch angle, landau)
-  GK_CO           = .t.
-  INTERSPECIES    = .true.
-  mat_file       = 'gk_sugama_P_20_J_10_N_150_kpm_8.0.h5'
+  collision_model = 'DG'            ! 'LB', 'DG', 'SG', 'IS', 'LR', 'LD', 'IV', 'none' (required)
+  GK_CO = .t.                       ! gyrokinetic (k_perp) collision operator
+  INTERSPECIES = .true.             ! inter-species collisions
+  mat_file = 'gk_sugama_P_20_J_10_N_150_kpm_8.0.h5' ! collision matrix file (cosolver)
+  ! collision_kcut = 100.0          ! k_perp cutoff of the matrices
 /
 &INITIAL
-  INIT_OPT         = 'blob'
-  ACT_ON_MODES     = 'donothing'
-  init_background  = 0.0
-  init_noiselvl    = 0.005
-  iseed            = 42
+  INIT_OPT = 'blob'                 ! 'phi', 'phi_ppj', 'mom00', 'mom00_modes', 'allmom', 'blob', 'ppj', 'ricci'
+  ACT_ON_MODES = 'donothing'        ! (unused)
+  ! init_amp = 1.0                  ! amplitude factor (blob)
+  init_background = 0.0             ! background level
+  init_noiselvl = 0.005             ! noise level
+  iseed = 42                        ! random seed
+  ! Nmodes = -1                     ! number of &MODE groups (mom00_modes)
 /
+! &MODE                             ! one group per mode of INIT_OPT = mom00_modes (Nmodes of them)
+!   I_ = 1                          ! kx index of the mode
+!   J_ = 1                          ! ky index of the mode
+!   amp_ = 1.0                      ! amplitude
+!   kz_ = 0                         ! parallel structure exp(i kz_ z)
+!   only_00_ = .f.                  ! seed N_00 only
+! /
+
+! &UNITS                            ! physical units (optional)
+!   n_ref = -1                      ! reference density [1e19 m^-3] (< 0: not set)
+!   T_ref = -1                      ! reference temperature [keV]
+!   R_ref = -1                      ! reference length [m]
+!   B_ref = -1                      ! reference field [T]
+!   m_ref = -1                      ! reference mass [proton mass]
+!   q_ref = -1                      ! reference charge [e]
+!   WRITE_MW = .f.                  ! print the heat flux in MW
+! /
+
+! &LINEAR_GROWTH                    ! linear growth rate measurement (optional)
+!   LIN_GROWTH = .f.                ! measure gamma, omega per ky; stop once converged
+!   lin_tol = 1.e-3                 ! relative spread allowed
+!   lin_nconv = 5                   ! measurements that must agree
+!   lin_ceiling = 1.e3              ! rescale the fields above this amplitude
+!   lin_floor = 1.e-3               ! rescale the fields below this amplitude
+! /
+
+! &ADAPTIVE_DT                      ! expert settings of the adaptive step (optional)
+!   dt_max = 1.e6                   ! largest step
+!   dt_growth = 1.2                 ! largest growth factor per step
+!   dt_hyst = 0.1                   ! no growth below this relative margin
+!   estimate_dt_lin = .t.           ! measure the linear limit (Arnoldi)
+!   dt_lin = -1.0                   ! linear limit when not measured
+!   dt_lin_safety = 0.9             ! margin on the measured spectrum
+!   krylov_dim = 24                 ! Arnoldi dimension per block
+!   krylov_mem_levels = 4.0         ! Krylov memory, in moment time levels
+!   n_omega_tab = 32                ! size of the h_stab(omega) table
+!   dt_verbose = .f.                ! print every dt change
+! /
+
+! &CLA                              ! singular value filter (TEST_SVD builds only)
+!   nsv_filter = -1                 ! singular values kept (TEST_SVD builds only)
+! /

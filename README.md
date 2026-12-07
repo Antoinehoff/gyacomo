@@ -261,7 +261,10 @@ f (the `N^1j` of g corrected by `-q/(sqrt(tau) sigma) K_j psi`). They are
 Fourier coefficients of the delta-f fluctuation, so the Maxwellian, bi-Maxwellian
 and Hamiltonian moments are linearized about the background Maxwellian
 (`Tpar/m = M2par - v^2 M0`, ..., `H = m M2/2 + q n_0 phi`; the quadratic
-`q phi delta n` is left out). Details in `compute_gk_moments`
+`q phi delta n` is left out). When only the even Hermite moments are
+evolved (`Nz = 1` without EM, as in 2D Z-pinch runs) `M1`, `M3par`, `M3perp` and
+`M3` are zero and are not written; the sets keep all their components.
+Details in `compute_gk_moments`
 (`src/processing_mod.f90`) and `build_moment` (`src/diagnostics_mod.f90`).
 
 The executable takes options only, in any order:

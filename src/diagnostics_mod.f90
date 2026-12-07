@@ -292,7 +292,8 @@ CONTAINS
   !> Declare every output stream of the code to the output module (the ones
   !! the run does not have, e.g. psi without EM, are declared inactive).
   SUBROUTINE register_streams
-    USE grid,          ONLY: total_na, total_nky, kyarray_full
+    USE basic,         ONLY: speak
+    USE grid,          ONLY: total_na, total_nky, kyarray_full, deltap
     USE species,       ONLY: name, diag_moments, num_diag_moments
     USE model,         ONLY: EM, BPAR, PARNL
     USE linear_growth, ONLY: LIN_GROWTH
@@ -302,7 +303,7 @@ CONTAINS
     CHARACTER(len=64), ALLOCATABLE :: kyc(:), comps(:)
     CHARACTER(len=64) :: one(1) = (/'value'/)
     CHARACTER(len=64) :: prof(15), sp
-    CHARACTER(len=512) :: desc, defn, units
+    CHARACTER(len=512) :: desc, defn, units, skipped
     LOGICAL :: pnl
     CHARACTER(len=*), PARAMETER :: CODE = 'normalized code units'
     CHARACTER(len=*), PARAMETER :: GB_P = 'gyroBohm: n_ref c_s rho_s^2/L_ref^2'
@@ -373,9 +374,21 @@ CONTAINS
     ALLOCATE(f2_napj(total_na), f3_napjz(total_na), f5_state(total_na), &
              f2_mom(nmax,total_na), f3_mom(nmax,total_na))
     f2_mom = 0; f3_mom = 0
+    skipped = ''
     DO ia = 1, total_na
       sp = name(ia)
       DO k = 1, num_diag_moments(ia)
+        ! Without odd Hermite moments (deltap = 2: Nz = 1 and no EM, the odd
+        ! and even hierarchies separate and only the even one is evolved) the
+        ! moments made of odd p only are zero: they are not written (the sets
+        ! keep their components, as in Gkeyll)
+        IF ((deltap .EQ. 2) .AND. odd_p_only(diag_moments(k,ia))) THEN
+          IF (INDEX(','//TRIM(skipped)//',', ','//TRIM(diag_moments(k,ia))//',') .EQ. 0) THEN
+            IF (LEN_TRIM(skipped) .GT. 0) skipped = TRIM(skipped)//','
+            skipped = TRIM(skipped)//TRIM(diag_moments(k,ia))
+          ENDIF
+          CYCLE
+        ENDIF
         CALL moment_set(diag_moments(k,ia), comps, desc, defn, units)
         f3_mom(k,ia) = out_register_frame(TRIM(sp)//'_'//TRIM(diag_moments(k,ia)), &
           TRIM(desc)//', species '//TRIM(sp), 3, SH_KYKX, .TRUE., TRIM(units), comps, TRIM(sp), &
@@ -394,8 +407,16 @@ CONTAINS
       f5_state(ia) = out_register_frame(TRIM(sp), 'phase-space state N_a^{pj}(ky,kx,z), restart checkpoint', &
         5, SH_PJ, .TRUE., CODE, species=TRIM(sp))
     ENDDO
+    IF (LEN_TRIM(skipped) .GT. 0) CALL speak('gk moments '//TRIM(skipped)// &
+      ' not written: the odd Hermite moments are not evolved (Nz = 1, no EM), they are zero',0)
     DEALLOCATE(kyc)
   END SUBROUTINE register_streams
+
+  !> The gk moments made of odd Hermite degrees only (zero when deltap = 2)
+  LOGICAL FUNCTION odd_p_only(mname)
+    CHARACTER(len=*), INTENT(IN) :: mname
+    odd_p_only = ANY(TRIM(mname) .EQ. [CHARACTER(len=8) :: 'M1', 'M3par', 'M3perp', 'M3'])
+  END FUNCTION odd_p_only
 
   !> Components, description, definition and units of the gk moment file
   !! mname of a species (Gkeyll's names, gkyl_mom_type.h). See build_moment.
@@ -766,6 +787,7 @@ CONTAINS
         b(k,:,:,:) = f3
       ENDDO
       DO k = 1, num_diag_moments(ia)
+        IF (f3_mom(k,ia) .EQ. 0) CYCLE   ! not written (odd p only, see register_streams)
         CALL build_moment(diag_moments(k,ia), ia, b, phi_f, mom)
         IF (kind .EQ. 2) THEN
           CALL out_put_frame(f2_mom(k,ia), mom(:,:,:,iz_obmp))
